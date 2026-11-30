@@ -177,14 +177,18 @@ preferred allocation according to the following two criteria (in this order):
 For this purpose a specialized function is to be coded.
 """
 
-def alloc_pref(arrays: ComputationalData, min_indices: np.ndarray) ->\
-        Tuple[int, int]:
+def alloc_pref(
+    s_cp: np.ndarray,
+    d_cp: np.ndarray,
+    min_indices: np.ndarray,
+    ) -> tuple[int, int]:
+
     """
-    Determines the preferred allocation if there is Least Unit Cost Tie.
-    Takes as inputs the supply, demand, unit cost and min_indices arrays.
-    Returns a tuple with indexes (i_pref, j_pref) of preferred allocation.
-    Raises value error if the array of minimum indices doesn't have at least
-    two pair of values.
+    Determines the preferred allocation if there is a Least Unit Cost tie.
+    Takes as inputs the remaining supply vector, remaining demand vector,
+    and the array of tied minimum-cost indices.
+    Returns a tuple with indexes (i_pref, j_pref) of the preferred allocation.
+    Raises ValueError if min_indices contains fewer than two index pairs.
     """
 
     if min_indices.shape[0] < 2:
@@ -193,8 +197,8 @@ def alloc_pref(arrays: ComputationalData, min_indices: np.ndarray) ->\
         )
     
     # 1. Ensure Copies for Side-Effect-Free Operation
-    s_cp = arrays.supply_array.copy()
-    d_cp = arrays.demand_array.copy()
+    s_rem = s_cp.copy() 
+    d_rem = d_cp.copy()
     min_indices_cp = min_indices.copy()
     
     #dict to store the indices and masses associated with least cost
@@ -202,7 +206,7 @@ def alloc_pref(arrays: ComputationalData, min_indices: np.ndarray) ->\
 
     # 2. Loop the least unit cost indices array and store the associated masses
     for i, j in min_indices_cp:
-        masses[(i, j)] = min(s_cp[i], d_cp[j])
+        masses[(i, j)] = min(s_rem[i], d_rem[j])
 
     # 3. Get the indices of least unit cost with greatest tonnage
     max_ton = max(masses.values())   #extract the Max value out of dict
@@ -214,7 +218,7 @@ def alloc_pref(arrays: ComputationalData, min_indices: np.ndarray) ->\
     # 5. More than one max tonnage, check if S > D
     else:
         for i,j in min_indsQmax:
-            if s_cp[i] >= d_cp[j]:
+            if s_rem[i] >= d_rem[j]:
                 return(i,j)
         return min_indsQmax[0]
      
@@ -253,7 +257,7 @@ def alloc_luc(arrays: ComputationalData) -> np.ndarray:
         # 3. Allocate to preferred position, if this is the case
         #    by calling alloc_pref() function
         if min_indices.shape[0] != 1:
-            (i_pref, j_pref) = alloc_pref(arrays, min_indices)
+            (i_pref, j_pref) = alloc_pref(s_cp, d_cp, min_indices)
             allocation_quantity = min(s_cp[i_pref], d_cp[j_pref])
             allocation_matrix[i_pref, j_pref] = allocation_quantity
             # Update remaining supply and demand
