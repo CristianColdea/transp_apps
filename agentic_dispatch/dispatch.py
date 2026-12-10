@@ -3,6 +3,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
+
 import networkx as nx
 
 
@@ -111,7 +112,7 @@ class FleetState:
         vehicles (dict[int, Vehicle]): Mapping of vehicle IDs to Vehicle
             objects.
         orders (dict[int, Order]): Mapping of order IDs to Order objects.
-        pending (set[int]): Set order IDs awaiting a vehicle.
+        pending (set[int]): Set order IDs awaiting of a vehicle.
         in_progress (set[int]): Set of order IDs currently being processed.
         completed (dict[int, float]): Mapping of order IDs to their completion
             timestamps.
@@ -138,7 +139,7 @@ class FleetState:
 
 
 def sample_candidates(
-    G: nx.MultiDiGraph, n_candidates: int, base_node: int, seed: int
+    G: nx.MultiDiGraph[int], n_candidates: int, base_node: int, seed: int
 ) -> list[int]:
     """Sample distinct candidate nodes from G, excluding the base node.
 

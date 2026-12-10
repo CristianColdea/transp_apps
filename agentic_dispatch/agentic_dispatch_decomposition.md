@@ -22,8 +22,6 @@ class Vehicle:
     id: int
     capacity: float          # payload, tonnes
     node: int                # current OSM node id
-    
-
     status: str              # 'idle' | 'en_route' | 'on_break'
     free_at: float           # simulation time at which the vehicle becomes available
     drive_time: float        # driving time since the last break (seconds)
@@ -74,12 +72,12 @@ class FleetState:
 
 ## Component 2 — Road Network
 
-**Function:** `build_network(place: str, graphml_path: str) -> nx.MultiDiGraph`
+**Function:** `build_network(place: str, graphml_path: str) -> nx.MultiDiGraph[int]`
 
 Downloads the drivable road network for `place`, keeps only its largest strongly connected component, sets edge speeds and travel times, saves the result to GraphML and returns it. If the GraphML file already exists, it is loaded instead of downloaded.
 
 ```python
-def build_network(place: str, graphml_path: str) -> nx.MultiDiGraph:
+def build_network(place: str, graphml_path: str) -> nx.MultiDiGraph[int]:
     """Download or load the road network for place."""
     if Path(graphml_path).exists():
         return ox.load_graphml(graphml_path)
@@ -107,13 +105,13 @@ def build_network(place: str, graphml_path: str) -> nx.MultiDiGraph:
 
 ## Component 3 — Travel-Time Matrix and Jams
 
-**Function:** `build_travel_time_matrix(G: nx.MultiDiGraph, key_nodes: list[int]) -> tuple[np.ndarray, dict[int, int]]`
+**Function:** `build_travel_time_matrix(G: nx.MultiDiGraph[int], key_nodes: list[int]) -> tuple[np.ndarray, dict[int, int]]`
 
 Computes the shortest-path travel time (seconds) between every pair of key nodes and returns the matrix with an index map from OSM node id to matrix position.
 
 ```python
 def build_travel_time_matrix(
-    G: nx.MultiDiGraph, key_nodes: list[int]
+    G: nx.MultiDiGraph[int], key_nodes: list[int]
 ) -> tuple[np.ndarray, dict[int, int]]:
     """tt[i, j] = travel time in seconds from key_nodes[i] to key_nodes[j]."""
 ```
@@ -122,7 +120,7 @@ def build_travel_time_matrix(
 
 **Method.** For each key node, run `nx.single_source_dijkstra_path_length(G, source, weight='travel_time')` once and read the lengths to all other key nodes. Because the graph is strongly connected (Component 2), every entry is finite; the function raises `ValueError` if it finds a missing value, since that would indicate a bug.
 
-**Jams.** **Function:** `jammed_graph(G: nx.MultiDiGraph, active_jams: dict[int, Jam]) -> nx.MultiDiGraph`
+**Jams.** **Function:** `jammed_graph(G: nx.MultiDiGraph[int], active_jams: dict[int, Jam]) -> nx.MultiDiGraph[int]`
 
 Returns a copy of `G` in which every edge affected by an active jam has its `travel_time` divided by the jam's `speed_factor`.
 
@@ -143,7 +141,7 @@ Four functions produce the input scenario. Each uses its own `random.Random` ins
 
 ```python
 def sample_candidates(
-    G: nx.MultiDiGraph, n_candidates: int, base_node: int, seed: int,
+    G: nx.MultiDiGraph[int], n_candidates: int, base_node: int, seed: int,
 ) -> list[int]:
     """Sample distinct candidate nodes from G, excluding the base."""
 
@@ -160,7 +158,7 @@ def make_fleet(
     """Create the fleet, every vehicle idle at the base at time 0."""
 
 def generate_jams(
-    G: nx.MultiDiGraph, candidate_nodes: list[int], n_jams: int,
+    G: nx.MultiDiGraph[int], candidate_nodes: list[int], n_jams: int,
     horizon: float, seed: int,
 ) -> list[Jam]:
     """Generate a reproducible list of jams, sorted by start time."""
@@ -307,7 +305,7 @@ With these three helpers, every one of the eight log record types has exactly on
 
 ## Component 8 — Event Loop
 
-**Function:** `run_simulation(state: FleetState, orders: list[Order], jams: list[Jam], policy: Callable, G: nx.MultiDiGraph, tt0: np.ndarray, index: dict[int, int], key_nodes: list[int], horizon: float) -> FleetState`
+**Function:** `run_simulation(state: FleetState, orders: list[Order], jams: list[Jam], policy: Callable, G: nx.MultiDiGraph[int], tt0: np.ndarray, index: dict[int, int], key_nodes: list[int], horizon: float) -> FleetState`
 
 A discrete-event simulation. Events wait in a priority queue (`heapq`); the clock jumps from one event to the next. `tt0` is the jam-free matrix; the loop keeps a current matrix `tt` that changes with jams.
 
