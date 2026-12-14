@@ -6,6 +6,7 @@ from typing import Any, NamedTuple
 
 import networkx as nx
 import numpy as np
+import numpy.typing as npy
 
 
 SEED: int = 42
@@ -160,7 +161,7 @@ def sample_candidates(
 
 def generate_orders(
     candidate_nodes: list[int],
-    tt: np.ndarray,
+    tt: npt.NDArray[np.float64],
     index: dict[int, int],
     base_node: int,
     n_orders: int,
@@ -175,48 +176,32 @@ def generate_orders(
         candidate_nodes: A list of node identifiers where orders can start or end.
         tt: A 2D array representing travel times between nodes.
         index: A mapping from node IDs to their indices in the tt matrix.
-        base_node: The starting node for the fleet.
+        base_node: The base node, used to check that a rested vehicle starting
+        there can serve each other.
         n_orders: The total number of orders to generate.
         horizon: The time window over which order arrival times are distributed.
         min_tonnage: The minimum possible tonnage for an order.
-        capacities: A list of truck capacities used to bound the maximum tonnage.
+        capacities: Capacity classes in tonnes; each order's tonnage is drawn
+        up to a randomly chosen class.
         seed: The random seed for reproducibility.
 
     Returns:
         A list of Order objects sorted by their arrival time.
     """
     rng = random.Random(seed)
-    orders = []
-
-    for i in range(n_orders):
-        arrival = rng.uniform(0, horizon)
-        load_node = rng.choice(candidate_nodes)
-        dest_node = rng.choice(candidate_nodes)
-
-        # Ensure destination is not the same as load node
-        while dest_node == load_node:
-            dest_node = rng.choice(candidate_nodes)
-
-        tonnage = rng.uniform(
-            min_tonnage, min(capacities) if capacities else float("inf")
-        )
-        # Ensure tonnage does not exceed the physical limit of a single truck
-        tonnage = min(tonnage, DRIVE_LIMIT)
-
-        orders.append(
-            Order(
-                id=i,
-                arrival=arrival,
-                load_node=load_node,
-                dest_node=dest_node,
-                tonnage=tonnage,
-            )
-        )
-
-    # Sort by arrival time as per specification
-    orders.sort(key=lambda x: x.arrival)
-    return orders
-
+    base = index[base_node]
+    drafts: list[Order] = []
+    while len(drafts) < n_orders:
+        load_node, dest_node = rng.sample(candidate_nodes, 2)
+        trip = tt[base, index[load_node]] + tt[index[load_node], index[dest_node]]
+        if trip > DRIVE_LIMIT:
+            continue  # a rested vehicle at the base could not serve it: redraw
+        arrival = rng.random() * horizon
+        c = rng.choice(capacities)
+        tonnage = rng.uniform(min_tonnage, c)
+        drafts.append(Order(-1, arrival, load_node, dest_node, tonnage))
+    drafts.sort(key=lambda o: o.arrival)
+    return [o._replace(id=i) for i, o in enumerate(drafts)]
 
 def make_fleet(
     n_vehicles: int,
@@ -313,6 +298,21 @@ def generate_jams(
     jams.sort(key=lambda x: x.start)
     return jams
 
-a = make_fleet(5, 0, [1.2, 3.5, 7.0, 24.0], 44)
-b = make_fleet(5, 0, [1.2, 3.5, 7.0, 24.0], 44)
-print([v.capacity for v in a], a == b)
+key_nodes = [100, 101, 102, 103]          # base first, then 3 candidates
+index = {n: i for i, n in enumerate(key_nodes)}
+tt = np.full((4, 4), 600.0)               # 10 minutes between any two nodes
+np.fill_diagonal(tt, 0.0)
+tt[index[101], index[102]] = 20000.0      # one trip too long for DRIVE_LIMIT
+
+args = dict(candidate_nodes=[101, 102, 103], tt=tt, index=index,
+            base_node=100, n_orders=20, horizon=28800.0,
+            min_tonnage=0.2, capacities=[1.2, 3.5, 7.0, 24.0], seed=43)
+a = generate_orders(**args)
+b = generate_orders(**args)
+
+print(a == b)                                                      # same seed, same orders
+print([o.id for o in a] == list(range(20)))                        # ids 0..19
+print(all(a[i].arrival <= a[i + 1].arrival for i in range(19)))    # sorted
+print(all(o.load_node != o.dest_node for o in a))                  # distinct nodes
+print(all(0.2 <= o.tonnage <= 24.0 for o in a))                    # tonnage range
+print(any((o.load_node, o.dest_node) == (101, 102) for o in a))    # should be False
