@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 import networkx as nx
+import numpy as np
 
 
 SEED: int = 42
@@ -153,5 +154,67 @@ def sample_candidates(
         A list of sampled unique node identifiers.
     """
     rng = random.Random(seed)
-    nodes = [node for node in G.nodes() if node != base_node]
+    nodes = sorted(node for node in G.nodes if node != base_node)
     return rng.sample(nodes, min(n_candidates, len(nodes)))
+
+
+def generate_orders(
+    candidate_nodes: list[int],
+    tt: np.ndarray,
+    index: dict[int, int],
+    base_node: int,
+    n_orders: int,
+    horizon: float,
+    min_tonnage: float,
+    capacities: list[float],
+    seed: int,
+) -> list[Order]:
+    """Generate a reproducible list of orders, sorted by arrival time.
+
+    Args:
+        candidate_nodes: A list of node identifiers where orders can start or end.
+        tt: A 2D array representing travel times between nodes.
+        index: A mapping from node IDs to their indices in the tt matrix.
+        base_node: The starting node for the fleet.
+        n_orders: The total number of orders to generate.
+        horizon: The time window over which order arrival times are distributed.
+        min_tonnage: The minimum possible tonnage for an order.
+        capacities: A list of truck capacities used to bound the maximum tonnage.
+        seed: The random seed for reproducibility.
+
+    Returns:
+        A list of Order objects sorted by their arrival time.
+    """
+    rng = random.Random(seed)
+    orders = []
+
+    for i in range(n_orders):
+        arrival = rng.uniform(0, horizon)
+        load_node = rng.choice(candidate_nodes)
+        dest_node = rng.choice(candidate_nodes)
+
+        # Ensure destination is not the same as load node
+        while dest_node == load_node:
+            dest_node = rng.choice(candidate_nodes)
+
+        tonnage = rng.uniform(
+            min_tonnage, min(capacities) if capacities else float("inf")
+        )
+        # Ensure tonnage does not exceed the physical limit of a single truck
+        tonnage = min(tonnage, DRIVE_LIMIT)
+
+        orders.append(
+            Order(
+                id=i,
+                arrival=arrival,
+                load_node=load_node,
+                dest_node=dest_node,
+                tonnage=tonnage,
+            )
+        )
+
+    # Sort by arrival time as per specification
+    orders.sort(key=lambda x: x.arrival)
+    return orders
+
+
