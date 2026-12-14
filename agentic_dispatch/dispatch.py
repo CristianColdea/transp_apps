@@ -218,3 +218,60 @@ def generate_orders(
     return orders
 
 
+def make_fleet(
+    n_vehicles: int,
+    base_node: int,
+    capacities: list[float],
+    seed: int,
+) -> list[Vehicle]:
+    """Create the fleet, every vehicle idle at the base at time 0.
+
+    Args:
+        n_vehicles: The total number of vehicles to create in the fleet.
+        base_node: The identifier for the starting node where all vehicles begin.
+        capacities: A list of available capacities to assign to vehicles.
+        seed: The random seed used to initialize the generator.
+
+    Returns:
+        A list of Vehicle objects initialized with their respective properties.
+    """
+    #rng = random.Random(seed)
+    fleet = []
+    for i in range(n_vehicles):
+        capacity = capacities[i % len(capacities)]
+        vehicle = Vehicle(
+            id=i,
+            capacity=capacity,
+            node=base_node,
+            status="idle",
+            free_at=0.0,
+            drive_time=0.0,
+            busy_time=0.0,
+        )
+        fleet.append(vehicle)
+    return fleet
+
+
+# Context: these already exist in the file; use them, do not redefine:
+# class Order(NamedTuple): id: int, arrival: float, load_node:
+# int, dest_node: int, tonnage: float
+# @dataclass
+# class Vehicle: id: int, capacity: float, node: int,
+# status: str, free_at: float, drive_time: float, busy_time: float
+# DRIVE_LIMIT: int = 16200
+# Use, only if needed rng = random.Random(seed);
+# never the global random or numpy.random.
+
+
+
+
+
+# Context: these already exist in the file; use them, do not redefine:
+# class Order(NamedTuple): id: int, arrival: float, load_node:
+# int, dest_node: int, tonnage: float
+# @dataclass
+# class Vehicle: id: int, capacity: float, node: int,
+# status: str, free_at: float, drive_time: float, busy_time: float
+# DRIVE_LIMIT: int = 16200
+# Use, only if needed rng = random.Random(seed);
+# never the global random or numpy.random.
