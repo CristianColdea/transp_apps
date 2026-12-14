@@ -6,7 +6,7 @@ from typing import Any, NamedTuple
 
 import networkx as nx
 import numpy as np
-import numpy.typing as npy
+import numpy.typing as npt
 
 
 SEED: int = 42
@@ -257,62 +257,15 @@ def generate_jams(
         A list of Jam objects sorted by their start times.
     """
     rng = random.Random(seed)
-    jams = []
-
-    for i in range(n_jams):
-        # Select a random node from candidates to place the jam center
+    drafts: list[Jam] = []
+    for _ in range(n_jams):
         node = rng.choice(candidate_nodes)
+        centroid = (float(G.nodes[node]["y"]), float(G.nodes[node]["x"]))  # (lat, lon)
+        radius_m = rng.uniform(500.0, 2000.0)
+        speed_factor = rng.uniform(0.3, 0.7)
+        start = rng.random() * horizon
+        end = start + rng.uniform(1800.0, 7200.0)
+        drafts.append(Jam(-1, centroid, radius_m, speed_factor, start, end))
+    drafts.sort(key=lambda j: j.start)
+    return [j._replace(id=i) for i, j in enumerate(drafts)]
 
-        # Get coordinates of the selected node (assuming G has 'pos' or similar,
-        # but standard nx.Graph doesn't have coords unless specified.
-        # Assuming a helper or attribute exists for location.)
-        # If no specific coordinate logic is provided, we use a dummy/placeholder
-        # logic that fits the Jam definition.
-        pos = G.nodes[node].get("pos", (0.0, 0.0))
-
-        # Random parameters within reasonable bounds
-        radius = rng.uniform(100.0, 500.0)
-        speed_factor = rng.uniform(0.2, 0.9)
-
-        # Determine start and end time based on horizon
-        start = rng.uniform(0.0, horizon - 3600.0)
-        duration = rng.uniform(600.0, 1800.0)
-        end = start + duration
-
-        if end > horizon:
-            end = horizon
-            start = max(0.0, end - duration)
-
-        jams.append(
-            Jam(
-                id=i,
-                centroid=pos,
-                radius_m=radius,
-                speed_factor=speed_factor,
-                start=start,
-                end=end,
-            )
-        )
-
-    # Sort by start time as required
-    jams.sort(key=lambda x: x.start)
-    return jams
-
-key_nodes = [100, 101, 102, 103]          # base first, then 3 candidates
-index = {n: i for i, n in enumerate(key_nodes)}
-tt = np.full((4, 4), 600.0)               # 10 minutes between any two nodes
-np.fill_diagonal(tt, 0.0)
-tt[index[101], index[102]] = 20000.0      # one trip too long for DRIVE_LIMIT
-
-args = dict(candidate_nodes=[101, 102, 103], tt=tt, index=index,
-            base_node=100, n_orders=20, horizon=28800.0,
-            min_tonnage=0.2, capacities=[1.2, 3.5, 7.0, 24.0], seed=43)
-a = generate_orders(**args)
-b = generate_orders(**args)
-
-print(a == b)                                                      # same seed, same orders
-print([o.id for o in a] == list(range(20)))                        # ids 0..19
-print(all(a[i].arrival <= a[i + 1].arrival for i in range(19)))    # sorted
-print(all(o.load_node != o.dest_node for o in a))                  # distinct nodes
-print(all(0.2 <= o.tonnage <= 24.0 for o in a))                    # tonnage range
-print(any((o.load_node, o.dest_node) == (101, 102) for o in a))    # should be False
