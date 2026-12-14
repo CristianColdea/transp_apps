@@ -235,10 +235,10 @@ def make_fleet(
     Returns:
         A list of Vehicle objects initialized with their respective properties.
     """
-    #rng = random.Random(seed)
-    fleet = []
+    rng = random.Random(seed)
+    fleet: list[Vehicle] = []
     for i in range(n_vehicles):
-        capacity = capacities[i % len(capacities)]
+        capacity = rng.choice(capacities)
         vehicle = Vehicle(
             id=i,
             capacity=capacity,
@@ -313,3 +313,6 @@ def generate_jams(
     jams.sort(key=lambda x: x.start)
     return jams
 
+a = make_fleet(5, 0, [1.2, 3.5, 7.0, 24.0], 44)
+b = make_fleet(5, 0, [1.2, 3.5, 7.0, 24.0], 44)
+print([v.capacity for v in a], a == b)
