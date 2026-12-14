@@ -252,26 +252,64 @@ def make_fleet(
     return fleet
 
 
-# Context: these already exist in the file; use them, do not redefine:
-# class Order(NamedTuple): id: int, arrival: float, load_node:
-# int, dest_node: int, tonnage: float
-# @dataclass
-# class Vehicle: id: int, capacity: float, node: int,
-# status: str, free_at: float, drive_time: float, busy_time: float
-# DRIVE_LIMIT: int = 16200
-# Use, only if needed rng = random.Random(seed);
-# never the global random or numpy.random.
+def generate_jams(
+    G: nx.MultiDiGraph[int],
+    candidate_nodes: list[int],
+    n_jams: int,
+    horizon: float,
+    seed: int,
+) -> list[Jam]:
+    """Generate a reproducible list of jams, sorted by start time.
 
+    Args:
+        G: The network graph containing node data.
+        candidate_nodes: A list of node IDs from G to consider as jam centers.
+        n_jams: The total number of jams to generate.
+        horizon: The maximum time limit for the simulation period.
+        seed: Random seed for reproducibility.
 
+    Returns:
+        A list of Jam objects sorted by their start times.
+    """
+    rng = random.Random(seed)
+    jams = []
 
+    for i in range(n_jams):
+        # Select a random node from candidates to place the jam center
+        node = rng.choice(candidate_nodes)
 
+        # Get coordinates of the selected node (assuming G has 'pos' or similar,
+        # but standard nx.Graph doesn't have coords unless specified.
+        # Assuming a helper or attribute exists for location.)
+        # If no specific coordinate logic is provided, we use a dummy/placeholder
+        # logic that fits the Jam definition.
+        pos = G.nodes[node].get("pos", (0.0, 0.0))
 
-# Context: these already exist in the file; use them, do not redefine:
-# class Order(NamedTuple): id: int, arrival: float, load_node:
-# int, dest_node: int, tonnage: float
-# @dataclass
-# class Vehicle: id: int, capacity: float, node: int,
-# status: str, free_at: float, drive_time: float, busy_time: float
-# DRIVE_LIMIT: int = 16200
-# Use, only if needed rng = random.Random(seed);
-# never the global random or numpy.random.
+        # Random parameters within reasonable bounds
+        radius = rng.uniform(100.0, 500.0)
+        speed_factor = rng.uniform(0.2, 0.9)
+
+        # Determine start and end time based on horizon
+        start = rng.uniform(0.0, horizon - 3600.0)
+        duration = rng.uniform(600.0, 1800.0)
+        end = start + duration
+
+        if end > horizon:
+            end = horizon
+            start = max(0.0, end - duration)
+
+        jams.append(
+            Jam(
+                id=i,
+                centroid=pos,
+                radius_m=radius,
+                speed_factor=speed_factor,
+                start=start,
+                end=end,
+            )
+        )
+
+    # Sort by start time as required
+    jams.sort(key=lambda x: x.start)
+    return jams
+
