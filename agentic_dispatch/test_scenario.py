@@ -21,3 +21,7 @@ print(all(o.load_node != o.dest_node for o in a))                  # distinct no
 print(all(0.2 <= o.tonnage <= 24.0 for o in a))                    # tonnage range
 print(any((o.load_node, o.dest_node) == (101, 102) for o in a))    # should be False
 
+# make_fleet section
+a1 = make_fleet(5, 0, [1.2, 3.5, 7.0, 24.0], 44)
+b1 = make_fleet(5, 0, [1.2, 3.5, 7.0, 24.0], 44)
+print([v.capacity for v in a1], a1 == b1)
