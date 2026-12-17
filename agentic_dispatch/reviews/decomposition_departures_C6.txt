@@ -1,0 +1,11 @@
+Departures from the decomposition
+One existing line changed. from typing import Any, NamedTuple becomes from typing import Any, Callable, NamedTuple, because you asked to import Callable from typing. It's the only change to existing code.
+An import you didn't mention. from scipy.optimize import linear_sum_assignment is needed for step 3. It goes at the end of the third-party group, in alphabetical order.
+Step 1 filters on status == "idle". This looks like condition 1 again, but step 1 requires collecting the idle vehicles, which sets the number of rows. Feasibility itself is decided only by is_feasible.
+The solver is imported by name instead of being written out as scipy.optimize.linear_sum_assignment as in the decomposition text. The function is the same.
+Test cases beyond your list:
+Each multi-assignment result is checked to be sorted by order_id, issued at now, and with no vehicle or order used twice.
+The case with no idle vehicles includes one vehicle en_route and one on_break.
+One thing worth knowing
+
+Because infeasible pairs cost the finite BIG instead of being forbidden, the solver first makes as many feasible matches as possible, and only then minimises the total time. Each infeasible pair costs about a million times more than any real trip, so swapping one into a solution is never worth it. The 30 t test case shows this: an order no vehicle can serve takes no vehicle away from the orders that can be served.
