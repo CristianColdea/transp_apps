@@ -3,12 +3,13 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Callable, NamedTuple
 
 import networkx as nx
 import numpy as np
 import numpy.typing as npt
 import osmnx as ox
+from scipy.optimize import linear_sum_assignment
 
 
 SEED: int = 42
@@ -140,6 +141,11 @@ class FleetState:
     cycle_times: list[float] = field(default_factory=list)
     log: list[tuple[float, str, dict[str, Any]]] = field(default_factory=list)
     end_time: float = 0.0
+
+
+Policy = Callable[
+    [FleetState, float, npt.NDArray[np.float64], dict[int, int]], list[Assignment]
+]
 
 
 def build_network(place: str, graphml_path: str) -> nx.MultiDiGraph[int]:
@@ -472,4 +478,63 @@ def fails_only_on_drive_time(
     """
     idle, fits, in_time = _feasibility_conditions(vehicle, order, tt, index)
     return idle and fits and not in_time
+
+
+def dispatch_policy(
+    state: FleetState,
+    now: float,
+    tt: npt.NDArray[np.float64],
+    index: dict[int, int],
+) -> list[Assignment]:
+    """Assign idle vehicles to pending orders by solving one assignment problem.
+
+    The regional coordinator's decision step. Rows of the cost matrix are the
+    idle vehicles, columns the pending orders, both sorted by id. A feasible
+    pair costs the travel time to the loading node plus two tie-breaking
+    terms, EPS_CAP * capacity (prefer the smallest sufficient vehicle) and
+    EPS_ID * vehicle id (then prefer the lowest id). An infeasible pair costs
+    the finite value BIG, so the solver always returns a solution; matched
+    pairs with cost >= BIG are discarded afterwards. The state is only read,
+    never modified.
+
+    Args:
+        state: The shared fleet state.
+        now: Current simulation time, stored as issued_at.
+        tt: Travel-time matrix in seconds (Component 3).
+        index: Mapping from OSM node id to position in tt.
+
+    Returns:
+        One Assignment per matched feasible pair, sorted by order_id; an empty
+        list if there are no idle vehicles or no pending orders.
+    """
+    # Step 1: idle vehicles and pending orders, both sorted by id.
+    idle = sorted(
+        (v for v in state.vehicles.values() if v.status == "idle"),
+        key=lambda v: v.id,
+    )
+    pending = [state.orders[order_id] for order_id in sorted(state.pending)]
+    if not idle or not pending:
+        return []
+
+    # Step 2: cost matrix; infeasible pairs keep the finite value BIG.
+    cost = np.full((len(idle), len(pending)), BIG, dtype=np.float64)
+    for r, vehicle in enumerate(idle):
+        for c, order in enumerate(pending):
+            if is_feasible(vehicle, order, tt, index):
+                cost[r, c] = (
+                    tt[index[vehicle.node], index[order.load_node]]
+                    + EPS_CAP * vehicle.capacity
+                    + EPS_ID * vehicle.id
+                )
+
+    # Step 3: solve; a rectangular matrix leaves surplus rows or columns free.
+    row_ind, col_ind = linear_sum_assignment(cost)
+
+    # Steps 4 and 5: drop infeasible matches, return sorted by order_id.
+    assignments = [
+        Assignment(vehicle_id=idle[r].id, order_id=pending[c].id, issued_at=now)
+        for r, c in zip(row_ind, col_ind)
+        if cost[r, c] < BIG
+    ]
+    return sorted(assignments, key=lambda a: a.order_id)
 
