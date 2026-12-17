@@ -3,7 +3,7 @@
 __pycache__/
 *~
 .ipynb_checkpoints/
-#data/
+data/
 cache/
 .mypy_cache/
 .ruff_cache/
