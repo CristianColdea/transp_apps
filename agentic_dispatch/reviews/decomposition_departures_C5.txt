@@ -1,0 +1,10 @@
+Departures from the decomposition
+One added private helper, _feasibility_conditions. The decomposition names only the two public functions. To meet your rule that fails_only_on_drive_time must reuse the same conditions, the three conditions are defined once in this helper and both functions read them from it, so they can't disagree. The leading underscore marks it as internal. It is not a helper for the break rule.
+All three conditions are always worked out, even when the first one already fails. This keeps a single definition of the conditions, at the cost of two unneeded matrix lookups for vehicles that aren't idle. That cost is negligible. A vehicle that isn't idle stands at a delivery node, which is always in the matrix, so the lookups can't fail.
+bool(...) around condition 3. Adding the matrix entries gives a NumPy value, and its comparison gives a NumPy boolean. The bool() makes the result an ordinary Python True or False, as the signature promises. It doesn't change the outcome.
+Three test cases you didn't ask for:
+A vehicle on_break, in addition to en_route.
+Capacity exactly equal to the tonnage, to show the >= boundary.
+Conditions 1 and 3 failing together.
+
+The break rule isn't implemented and has no helper; that is left to Component 8, as you instructed.
