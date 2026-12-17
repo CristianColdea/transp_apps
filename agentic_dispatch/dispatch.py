@@ -391,3 +391,85 @@ def generate_jams(
     drafts.sort(key=lambda j: j.start)
     return [j._replace(id=i) for i, j in enumerate(drafts)]
 
+
+def _feasibility_conditions(
+    vehicle: Vehicle,
+    order: Order,
+    tt: npt.NDArray[np.float64],
+    index: dict[int, int],
+) -> tuple[bool, bool, bool]:
+    """Evaluate the three feasibility conditions for a vehicle-order pair.
+
+    This is the single definition of the conditions; is_feasible and
+    fails_only_on_drive_time both read them from here, so they can never
+    disagree.
+
+    Args:
+        vehicle: The vehicle to check.
+        order: The order to check.
+        tt: Travel-time matrix in seconds (Component 3).
+        index: Mapping from OSM node id to position in tt.
+
+    Returns:
+        A tuple (idle, fits, in_time): condition 1, the vehicle is idle;
+        condition 2, its capacity covers the order's tonnage; condition 3,
+        the whole trip fits within DRIVE_LIMIT before the mandatory break.
+    """
+    idle = vehicle.status == "idle"
+    fits = vehicle.capacity >= order.tonnage
+    t_to_load = tt[index[vehicle.node], index[order.load_node]]
+    t_load_to_dest = tt[index[order.load_node], index[order.dest_node]]
+    in_time = bool(vehicle.drive_time + t_to_load + t_load_to_dest <= DRIVE_LIMIT)
+    return idle, fits, in_time
+
+
+def is_feasible(
+    vehicle: Vehicle,
+    order: Order,
+    tt: npt.NDArray[np.float64],
+    index: dict[int, int],
+) -> bool:
+    """Return True only if the vehicle can legally and physically serve the order now.
+
+    All three conditions must hold: the vehicle is idle, its capacity is at
+    least the order's tonnage, and its driving time since the last break plus
+    the trip to the loading node and on to the delivery node does not exceed
+    DRIVE_LIMIT. A trip that ends exactly at DRIVE_LIMIT is feasible.
+
+    Args:
+        vehicle: The vehicle to check.
+        order: The order to check.
+        tt: Travel-time matrix in seconds (Component 3).
+        index: Mapping from OSM node id to position in tt.
+
+    Returns:
+        True if the vehicle can serve the order now, False otherwise.
+    """
+    idle, fits, in_time = _feasibility_conditions(vehicle, order, tt, index)
+    return idle and fits and in_time
+
+
+def fails_only_on_drive_time(
+    vehicle: Vehicle,
+    order: Order,
+    tt: npt.NDArray[np.float64],
+    index: dict[int, int],
+) -> bool:
+    """Return True if the pair fails only on the driving-time condition.
+
+    Used only by the break rule: the vehicle is idle and large enough, but
+    the trip would exceed DRIVE_LIMIT, so rest is the only obstacle.
+
+    Args:
+        vehicle: The vehicle to check.
+        order: The order to check.
+        tt: Travel-time matrix in seconds (Component 3).
+        index: Mapping from OSM node id to position in tt.
+
+    Returns:
+        True if conditions 1 and 2 hold and condition 3 fails, False
+        otherwise.
+    """
+    idle, fits, in_time = _feasibility_conditions(vehicle, order, tt, index)
+    return idle and fits and not in_time
+
