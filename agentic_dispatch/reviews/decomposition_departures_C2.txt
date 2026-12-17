@@ -1,0 +1,9 @@
+Departures from the decomposition
+Double quotes instead of single quotes ("drive", "speed_kph"), to match the quote style already in dispatch.py. The behaviour is the same.
+A longer docstring. The decomposition's one-line docstring is kept as the first line, with Google-style Args and Returns added as you asked.
+
+There are no other departures: the logic, the order of the rules and the signature are the same as in the decomposition.
+
+Things you should know
+Why mypy passes without a cast: OSMnx's functions are typed to return a plain nx.MultiDiGraph with no node type given. Mypy accepts that where nx.MultiDiGraph[int] is expected, but it doesn't actually check that node IDs are integers. They are in practice, because ox.load_graphml converts node IDs to int by default.
+Mixed number types on the first run: MAX_SPEED_KPH is the integer 90, so capped edges hold 90 (int) while other edges hold floats. Travel times come out the same either way, and after a reload from GraphML every value is a float.
