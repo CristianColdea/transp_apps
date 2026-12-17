@@ -21,6 +21,7 @@ To implement a simplified but structurally honest fleet dispatch demonstrator fo
 - All interaction is programmatic (no terminal input); outputs are logged and written to file or rendered as a Folium map.
 - Output must be reproducible: a fixed random seed governs all stochastic elements.
 - The listed libraries are the only ones to be used. No machine learning frameworks in this version.
+- Type checking: mypy --strict, with types-networkx and scipy-stubs installed.
 
 ---
 

@@ -8,7 +8,7 @@
 
 This document translates the nine roadmap milestones of the Constitution into concrete script components: their inputs, outputs, responsibilities, interface contracts, and task allocation between local and frontier models. Read alongside the Constitution and `design_notes_initial.md`.
 
-**Revision history.** *Revision 2 (9 November 2026)* incorporates the resolutions of an independent specification review by Gemini 4 Argon (seven ambiguities, four items of missing information, six internal contradictions). *Revision 3 (9 November 2026)* resolves three minor issues found in a second review: the stopping rule of the event loop, the functions that log arrivals and jams, and the depot coordinates. Both reviews are kept in the project repository. Every resolution was decided by the human author.
+**Revision history.** *Revision 2 (9 November 2026)* incorporates the resolutions of an independent specification review by Gemini 4 Argon (seven ambiguities, four items of missing information, six internal contradictions). *Revision 3 (9 November 2026)* resolves three minor issues found in a second review: the stopping rule of the event loop, the functions that log arrivals and jams, and the depot coordinates. Both reviews are kept in the project repository. Every resolution was decided by the human author. *Revision 4 (17 December 2026)* updates the type annotations for mypy --strict (nx.MultiDiGraph[int], npt.NDArray[np.float64], a named Policy type) and corrects Component 4's dependencies after local generation showed that the model needs the Component 1 types as context.
 
 ---
 
@@ -105,14 +105,14 @@ def build_network(place: str, graphml_path: str) -> nx.MultiDiGraph[int]:
 
 ## Component 3 — Travel-Time Matrix and Jams
 
-**Function:** `build_travel_time_matrix(G: nx.MultiDiGraph[int], key_nodes: list[int]) -> tuple[np.ndarray, dict[int, int]]`
+**Function:** `build_travel_time_matrix(G: nx.MultiDiGraph[int], key_nodes: list[int]) -> tuple[npt.NDArray[np.float64], dict[int, int]]`
 
 Computes the shortest-path travel time (seconds) between every pair of key nodes and returns the matrix with an index map from OSM node id to matrix position.
 
 ```python
 def build_travel_time_matrix(
     G: nx.MultiDiGraph[int], key_nodes: list[int]
-) -> tuple[np.ndarray, dict[int, int]]:
+) -> tuple[npt.NDArray[np.float64], dict[int, int]]:
     """tt[i, j] = travel time in seconds from key_nodes[i] to key_nodes[j]."""
 ```
 
@@ -146,7 +146,7 @@ def sample_candidates(
     """Sample distinct candidate nodes from G, excluding the base."""
 
 def generate_orders(
-    candidate_nodes: list[int], tt: np.ndarray, index: dict[int, int],
+    candidate_nodes: list[int], tt: npt.NDArray[np.float64], index: dict[int, int],
     base_node: int, n_orders: int, horizon: float,
     min_tonnage: float, capacities: list[float], seed: int,
 ) -> list[Order]:
@@ -184,11 +184,11 @@ def generate_jams(
 - `start` uniform in `[0, horizon)`; duration uniform in `[1800, 7200]` s; `end = start + duration`.
 - After generation, sort by `start` and assign ids 0, 1, 2, ….
 
-**Task allocation:** locally coded. The functions are self-contained, and their one dependency, the `tt`/`index` pair, is a data interface fully specified in Component 3.
+**Task allocation:** locally coded. Depends on the tt/index interface (Component 3) and on the types of Component 1; the local model must be given those types as context.
 
 ## Component 5 — Feasibility Filter and Break Rule
 
-**Function:** `is_feasible(vehicle: Vehicle, order: Order, tt: np.ndarray, index: dict[int, int]) -> bool`
+**Function:** `is_feasible(vehicle: Vehicle, order: Order, tt: npt.NDArray[np.float64], index: dict[int, int]) -> bool`
 
 Returns `True` only if the vehicle can legally and physically serve the order now. The dispatcher and the baseline both call this function, so the two policies are judged under identical rules.
 
@@ -200,7 +200,7 @@ Returns `True` only if the vehicle can legally and physically serve the order no
 
 All travel times are finite by construction (Component 2), so no finiteness check is needed.
 
-**Function:** `fails_only_on_drive_time(vehicle: Vehicle, order: Order, tt: np.ndarray, index: dict[int, int]) -> bool`
+**Function:** `fails_only_on_drive_time(vehicle: Vehicle, order: Order, tt: npt.NDArray[np.float64], index: dict[int, int]) -> bool`
 
 Returns `True` if conditions 1 and 2 hold and condition 3 fails. It is used only by the break rule.
 
@@ -220,7 +220,7 @@ In words: the vehicle goes on break when rest is the only thing preventing it fr
 
 ## Component 6 — Dispatcher Policy (Cost Matrix and Assignment)
 
-**Function:** `dispatch_policy(state: FleetState, now: float, tt: np.ndarray, index: dict[int, int]) -> list[Assignment]`
+**Function:** `dispatch_policy(state: FleetState, now: float, tt: npt.NDArray[np.float64], index: dict[int, int]) -> list[Assignment]`
 
 The regional coordinator's decision step. It builds a cost matrix over idle vehicles (rows) and pending orders (columns) and solves one assignment problem per dispatch cycle.
 
@@ -238,7 +238,13 @@ The regional coordinator's decision step. It builds a cost matrix over idle vehi
 
 **Why a finite BIG and not `np.inf`.** With `np.inf` entries, `linear_sum_assignment` raises an error when the smaller side cannot be fully assigned. A finite `BIG = 1e9` always yields a solution, and step 4 removes the false matches.
 
-**Interface contract.** `dispatch_policy` and `baseline_policy` (Component 9) have identical signatures, so the event loop runs either one without change. Policies only decide; they never modify the state. The event loop applies the assignments and measures the computation time.
+**Interface contract.** `dispatch_policy` and `baseline_policy` (Component 9) have identical signatures, so the event loop runs either one without change. Policies only decide; they never modify the state. The event loop applies the assignments and measures the computation time. The shared signature is named once, after the Component 1 classes:
+```
+python
+Policy = Callable[
+    [FleetState, float, npt.NDArray[np.float64], dict[int, int]], list[Assignment]
+]
+```
 
 **Link to earlier chapters.** This is the transportation problem with unit supplies and unit demands. The LSCM method is its greedy heuristic counterpart, and `baseline_policy` behaves similarly.
 
@@ -248,7 +254,7 @@ The regional coordinator's decision step. It builds a cost matrix over idle vehi
 
 The functions below are the only code that changes `FleetState` (defined in Component 1). Each one appends a record to `state.log`.
 
-**`apply_assignment(state: FleetState, a: Assignment, tt: np.ndarray, index: dict[int, int], now: float) -> float`**
+**`apply_assignment(state: FleetState, a: Assignment, tt: npt.NDArray[np.float64], index: dict[int, int], now: float) -> float`**
 
 Applies one assignment and returns the time at which the vehicle becomes free. The event loop then schedules `VEHICLE_FREE` with payload `(vehicle_id, order_id)`.
 
@@ -305,7 +311,7 @@ With these three helpers, every one of the eight log record types has exactly on
 
 ## Component 8 — Event Loop
 
-**Function:** `run_simulation(state: FleetState, orders: list[Order], jams: list[Jam], policy: Callable, G: nx.MultiDiGraph[int], tt0: np.ndarray, index: dict[int, int], key_nodes: list[int], horizon: float) -> FleetState`
+**Function:** `run_simulation(state: FleetState, orders: list[Order], jams: list[Jam], policy: Policy, G: nx.MultiDiGraph[int], tt0: npt.NDArray[np.float64], index: dict[int, int], key_nodes: list[int], horizon: float) -> FleetState`
 
 A discrete-event simulation. Events wait in a priority queue (`heapq`); the clock jumps from one event to the next. `tt0` is the jam-free matrix; the loop keeps a current matrix `tt` that changes with jams.
 
@@ -398,7 +404,7 @@ The rule, as in the LSCM demonstrator: a component goes to the local model when 
 | Component | Model | Reason |
 | --- | --- | --- |
 | 1 — Data structures and shared state | Local (Gemma) | Pure boilerplate, every field specified |
-| 4 — Scenario generator | Local (Gemma) | Self-contained; its only dependency is the fully specified `tt`/`index` interface |
+| 4 — Scenario generator | Local (Gemma) | Self-contained; Self-contained; depends on the tt/index interface and the Component 1 types, which must be given as context. |
 | 2 — Road network | Frontier | OSMnx API details, version differences, caching |
 | 3 — Travel-time matrix and jams | Frontier | Graph algorithms, jam geometry, index bookkeeping |
 | 5 — Feasibility filter and break rule | Frontier | Must match the state update, the event loop and both policies exactly |

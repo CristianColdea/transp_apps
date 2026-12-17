@@ -114,7 +114,7 @@ class FleetState:
         vehicles (dict[int, Vehicle]): Mapping of vehicle IDs to Vehicle
             objects.
         orders (dict[int, Order]): Mapping of order IDs to Order objects.
-        pending (set[int]): Set order IDs awaiting of a vehicle.
+        pending (set[int]): Set of order IDs awaiting a vehicle.
         in_progress (set[int]): Set of order IDs currently being processed.
         completed (dict[int, float]): Mapping of order IDs to their completion
             timestamps.
@@ -147,16 +147,18 @@ def sample_candidates(
 
     Args:
         G: The multi-directed graph containing potential candidates.
-        n_candidates: The maximum number of candidates to sample.
+        n_candidates: The number of candidates to sample.
         base_node: The identifier of the node to exclude from sampling.
         seed: The seed for the random number generator.
 
     Returns:
         A list of sampled unique node identifiers.
+    Raises:
+        ValueError: If G has fewer than n_candidates nodes besides the base.
     """
     rng = random.Random(seed)
     nodes = sorted(node for node in G.nodes if node != base_node)
-    return rng.sample(nodes, min(n_candidates, len(nodes)))
+    return rng.sample(nodes, n_candidates)
 
 
 def generate_orders(
@@ -177,11 +179,11 @@ def generate_orders(
         tt: A 2D array representing travel times between nodes.
         index: A mapping from node IDs to their indices in the tt matrix.
         base_node: The base node, used to check that a rested vehicle starting
-        there can serve each other.
+            there can serve each order.
         n_orders: The total number of orders to generate.
         horizon: The time window over which order arrival times are distributed.
         min_tonnage: The minimum possible tonnage for an order.
-        capacities: Capacity classes in tonnes; each order's tonnage is drawn
+            capacities: Capacity classes in tonnes; each order's tonnage is drawn
         up to a randomly chosen class.
         seed: The random seed for reproducibility.
 
@@ -202,6 +204,7 @@ def generate_orders(
         drafts.append(Order(-1, arrival, load_node, dest_node, tonnage))
     drafts.sort(key=lambda o: o.arrival)
     return [o._replace(id=i) for i, o in enumerate(drafts)]
+
 
 def make_fleet(
     n_vehicles: int,
@@ -250,7 +253,8 @@ def generate_jams(
         G: The network graph containing node data.
         candidate_nodes: A list of node IDs from G to consider as jam centers.
         n_jams: The total number of jams to generate.
-        horizon: The maximum time limit for the simulation period.
+        horizon: Order arrival window; jam starts are drawn in [0, horizon).
+            A jam may end after it.
         seed: Random seed for reproducibility.
 
     Returns:
