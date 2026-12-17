@@ -1,6 +1,11 @@
-*.[oa]
 *.swp
 *.swo
 __pycache__/
 *~
 .ipynb_checkpoints/
+#data/
+cache/
+.mypy_cache/
+.ruff_cache/
+results/*.log
+results/map.html
