@@ -1,0 +1,16 @@
+Departures from the decomposition
+
+In dispatch.py:
+
+Longer docstrings. The decomposition's one-line docstring is kept as the first line of build_travel_time_matrix, with Google-style sections added.
+Distances for all nodes at once. ox.distance.great_circle is called once per jam on arrays of all node coordinates instead of once per node, which is what "once per call, not once per edge" needs. Mypy needs all four arguments to be arrays, which is why the centroid goes in through np.full_like.
+"Within radius_m" read as <=. A node exactly on the circle counts as affected.
+
+In test_matrix.py, choices you didn't specify: 4. Jam sizes are my choice. Jam A has a 1500 m radius. Jam B has a 1000 m radius and is centred on the node closest to 800 m from A's centre, so the two jams overlap without being concentric. 5. The sample pair is compared with a tolerance. I used math.isclose(rel_tol=1e-12) because two equally short paths could add up to totals differing in the last digit. In this run the two values are exactly equal. 6. Three checks you didn't ask for:
+
+index follows the order of key_nodes.
+Unaffected edges are unchanged in the copy.
+G is unchanged after all jammed_graph calls.
+Things you should know
+Duplicate key nodes aren't checked. If key_nodes contained the same node twice, index would keep only the last position. That can't happen with the current sample_candidates, which excludes the base and returns distinct nodes, and the specification doesn't ask for a check, so I didn't add one.
+Rebuild cost. One matrix build for 21 key nodes takes 0.38 s. With 201 key nodes it should be roughly 10 times that, about 4 s per jam event. That matches the decomposition's estimate of "seconds".
