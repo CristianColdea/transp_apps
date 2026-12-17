@@ -184,6 +184,7 @@ def sample_candidates(
 
     Returns:
         A list of sampled unique node identifiers.
+
     Raises:
         ValueError: If G has fewer than n_candidates nodes besides the base.
     """
@@ -215,7 +216,7 @@ def generate_orders(
         horizon: The time window over which order arrival times are distributed.
         min_tonnage: The minimum possible tonnage for an order.
             capacities: Capacity classes in tonnes; each order's tonnage is drawn
-        up to a randomly chosen class.
+            up to a randomly chosen class.
         seed: The random seed for reproducibility.
 
     Returns:
