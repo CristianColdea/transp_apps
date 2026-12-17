@@ -171,6 +171,92 @@ def build_network(place: str, graphml_path: str) -> nx.MultiDiGraph[int]:
     return G
 
 
+def build_travel_time_matrix(
+    G: nx.MultiDiGraph[int], key_nodes: list[int]
+) -> tuple[npt.NDArray[np.float64], dict[int, int]]:
+    """tt[i, j] = travel time in seconds from key_nodes[i] to key_nodes[j].
+
+    Runs one Dijkstra search per key node, weighted by the edge attribute
+    'travel_time', and reads the shortest-path lengths to all key nodes.
+
+    Args:
+        G: Road network with a 'travel_time' attribute (seconds) on every edge.
+        key_nodes: OSM node ids of the base followed by the candidates. Row and
+            column order of the matrix follow this list.
+
+    Returns:
+        A tuple (tt, index): tt is an n x n float64 matrix of travel times in
+        seconds, with n = len(key_nodes); index maps each OSM node id to its
+        row and column position in tt.
+
+    Raises:
+        ValueError: If a key node cannot be reached from another key node.
+            Component 2 makes G strongly connected, so this indicates a bug.
+    """
+    index = {node: i for i, node in enumerate(key_nodes)}
+    n = len(key_nodes)
+    tt = np.empty((n, n), dtype=np.float64)
+    for i, source in enumerate(key_nodes):
+        lengths = nx.single_source_dijkstra_path_length(
+            G, source, weight="travel_time"
+        )
+        for j, target in enumerate(key_nodes):
+            if target not in lengths:
+                msg = f"key node {target} is unreachable from key node {source}"
+                raise ValueError(msg)
+            tt[i, j] = lengths[target]
+    return tt, index
+
+
+def jammed_graph(
+    G: nx.MultiDiGraph[int], active_jams: dict[int, Jam]
+) -> nx.MultiDiGraph[int]:
+    """Return a copy of G with travel times slowed down by the active jams.
+
+    An edge is affected by a jam if either of its endpoints lies within
+    radius_m of the jam's centroid (great-circle distance in metres, using the
+    node attributes y = latitude and x = longitude). The edge's 'travel_time'
+    is divided by the jam's speed_factor. If several active jams affect the
+    same edge, only the strongest one (the smallest speed_factor) applies.
+    G itself is never modified.
+
+    Args:
+        G: Road network with 'x', 'y' node attributes and a 'travel_time'
+            attribute (seconds) on every edge.
+        active_jams: The currently active jams, keyed by jam id.
+
+    Returns:
+        A copy of G with the jammed travel times. If active_jams is empty,
+        the copy is identical to G.
+    """
+    H = G.copy()
+    if not active_jams:
+        return H
+
+    # Node coordinates as arrays, read once per call.
+    nodes = list(H.nodes)
+    lats = np.array([H.nodes[node]["y"] for node in nodes], dtype=np.float64)
+    lons = np.array([H.nodes[node]["x"] for node in nodes], dtype=np.float64)
+
+    # Strongest speed factor per affected node: one distance pass per jam.
+    node_factor: dict[int, float] = {}
+    for jam in active_jams.values():
+        lat, lon = jam.centroid
+        dist = ox.distance.great_circle(
+            lats, lons, np.full_like(lats, lat), np.full_like(lons, lon)
+        )
+        for k in np.flatnonzero(dist <= jam.radius_m):
+            node = nodes[k]
+            node_factor[node] = min(node_factor.get(node, 1.0), jam.speed_factor)
+
+    # An edge takes the strongest factor of the jams covering either endpoint.
+    for u, v, data in H.edges(data=True):
+        factor = min(node_factor.get(u, 1.0), node_factor.get(v, 1.0))
+        if factor < 1.0:
+            data["travel_time"] = data["travel_time"] / factor
+    return H
+
+
 def sample_candidates(
     G: nx.MultiDiGraph[int], n_candidates: int, base_node: int, seed: int
 ) -> list[int]:
