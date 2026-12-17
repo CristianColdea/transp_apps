@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, NamedTuple
 
 import networkx as nx
 import numpy as np
 import numpy.typing as npt
+import osmnx as ox
 
 
 SEED: int = 42
@@ -138,6 +140,35 @@ class FleetState:
     cycle_times: list[float] = field(default_factory=list)
     log: list[tuple[float, str, dict[str, Any]]] = field(default_factory=list)
     end_time: float = 0.0
+
+
+def build_network(place: str, graphml_path: str) -> nx.MultiDiGraph[int]:
+    """Download or load the road network for place.
+
+    If graphml_path already exists, the graph is loaded from it and returned
+    unchanged. Otherwise the drivable network for place is downloaded from
+    OpenStreetMap and processed in this order: keep only the largest strongly
+    connected component, add edge speeds, cap every speed at MAX_SPEED_KPH,
+    then add travel times. The result is saved to graphml_path.
+
+    Args:
+        place: Place name to geocode and download, e.g. 'Antwerp, Belgium'.
+        graphml_path: Path of the GraphML cache file.
+
+    Returns:
+        The road network, with 'speed_kph' (km/h) and 'travel_time' (seconds)
+        attributes on every edge.
+    """
+    if Path(graphml_path).exists():
+        return ox.load_graphml(graphml_path)
+    G = ox.graph_from_place(place, network_type="drive")
+    G = ox.truncate.largest_component(G, strongly=True)
+    G = ox.add_edge_speeds(G)
+    for _, _, data in G.edges(data=True):
+        data["speed_kph"] = min(data["speed_kph"], MAX_SPEED_KPH)
+    G = ox.add_edge_travel_times(G)
+    ox.save_graphml(G, graphml_path)
+    return G
 
 
 def sample_candidates(
