@@ -1,0 +1,20 @@
+Departures from the decomposition
+
+None in the logic. Some points where the text left room:
+
+Every function writes its log record, including three whose descriptions don't mention it: start_break, on_break_end and on_vehicle_free. I followed the component's opening line ("Each one appends a record to state.log") and your instruction.
+apply_assignment reads both trip legs before moving the vehicle. The decomposition lists the matrix lookup as step 1 and the vehicle update as step 2; if the order were reversed, vehicle.node would already be the delivery node and the first leg would be wrong.
+Only matrix values are converted with float(). Times such as now are logged and used as they're passed in, which you didn't ask to change.
+
+Extra test checks beyond your list:
+
+the two leg times stored in assignment_issued;
+a direct call to start_break, as the break rule will make;
+the exact waited values;
+the jam functions;
+that all 8 record types actually occur.
+
+Checks I did not add (for you to decide)
+Error behaviour comes from plain Python, not added checks. apply_assignment uses pending.remove, on_vehicle_free uses in_progress.remove, and on_jam_end uses del. These raise KeyError if the id isn't there, for example an order assigned twice. That is just how a "move" or "remove" behaves in Python. The quiet alternatives (discard, pop(..., None)) would hide such bugs, so I didn't use them.
+apply_assignment doesn't check that the vehicle is idle or the order feasible. It trusts the policy, which already used is_feasible. A check here would catch a policy bug early. That matters most when the baseline (Component 9) arrives.
+For Component 8: no NumPy values in the log only holds if the event loop passes plain floats as now. All the times these functions return are plain floats, and the order and jam times from Component 4 already are too. The first tick should be pushed at 0.0 rather than 0, so that now is a float from the start; otherwise the first log record's time is an int. It's not a NumPy type, but you asked for floats.
