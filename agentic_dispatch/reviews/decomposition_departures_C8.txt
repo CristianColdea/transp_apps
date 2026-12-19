@@ -1,0 +1,18 @@
+Departures and interpretations
+Your end_time rules contradict each other for the drain cap. You wrote "set end_time = horizon + DRAIN_LIMIT", but also "in the last three cases end_time is the time of the last processed event", and the drain cap is one of those three. The decomposition says "at any stop, set end_time to the current clock". I followed your specific drain-cap rule, since your test also expects horizon + DRAIN_LIMIT. Every other stop uses the time of the last processed event. In the do-nothing test, both rules happen to give 18000, because a tick falls exactly on the cap. So the test can't tell the two apart. Please confirm this is what you want.
+RuntimeError for an index mismatch. You said to raise but didn't name the error type. I chose RuntimeError because a mismatch would mean an internal inconsistency, not a bad argument.
+The event payload is typed Any. Payloads differ by event kind: a jam id, a (vehicle id, order id) pair, a vehicle id, an order id, or nothing. With Any, each branch can unpack its own payload without extra type checks. The comment above the queue lists which payload goes with which kind.
+Two small helpers inside the function, not new public functions:
+push assigns the increasing seq and converts every time to float.
+current_matrix rebuilds the matrix or returns tt0, and checks the index.
+Event kinds are plain strings, and the priority table is a dictionary inside the function, so nothing new is added at module level.
+The break rule skips vehicles that aren't idle. The rule as specified only considers vehicles still idle. The two feasibility functions decide the rest, without restating any condition.
+The safety stop is checked after each event, so the run stops at event number MAX_EVENTS + 1, matching "more than MAX_EVENTS".
+Test choices you didn't specify:
+The test uses seeds 43, 44 and 45, mirroring SEED + 1..3.
+It attaches its own handler to the dispatch logger to count warnings. This is only in the test; dispatch.py doesn't configure logging.
+It also checks that every logged time is a plain float.
+
+Checks I did not add (for you to decide)
+An unknown event kind would be skipped silently, because the if/elif chain has no final else. Raising an error there would catch typos in kind names. Only the loop itself creates events, so this is low risk.
+If the queue empties with orders still unserved, nothing is logged. That can't happen in practice: as long as an order is pending or in progress, step 5 keeps scheduling ticks. A warning there would only flag a logic error.
