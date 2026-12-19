@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import heapq
+import logging
 import random
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
@@ -25,6 +28,8 @@ HORIZON: int = 28800
 DRAIN_LIMIT: int = 14400
 MAX_EVENTS: int = 1000000
 MAX_SPEED_KPH: int = 90
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -537,4 +542,365 @@ def dispatch_policy(
         if cost[r, c] < BIG
     ]
     return sorted(assignments, key=lambda a: a.order_id)
+
+
+def apply_assignment(
+    state: FleetState,
+    a: Assignment,
+    tt: npt.NDArray[np.float64],
+    index: dict[int, int],
+    now: float,
+) -> float:
+    """Apply one assignment to the state and return when the vehicle is free.
+
+    The vehicle drives to the loading node, is loaded and unloaded
+    (SERVICE_TIME, busy but not driving) and ends at the delivery node. The
+    order moves from pending to in_progress. Writes an 'assignment_issued'
+    log record.
+
+    Args:
+        state: The shared fleet state, modified in place.
+        a: The assignment to apply.
+        tt: Travel-time matrix in seconds (Component 3).
+        index: Mapping from OSM node id to position in tt.
+        now: Current simulation time.
+
+    Returns:
+        The time at which the vehicle becomes free; the event loop schedules
+        VEHICLE_FREE at this time.
+    """
+    vehicle = state.vehicles[a.vehicle_id]
+    order = state.orders[a.order_id]
+    # Read both legs before vehicle.node changes; float() avoids NumPy scalars.
+    t_to_load = float(tt[index[vehicle.node], index[order.load_node]])
+    t_load_to_dest = float(tt[index[order.load_node], index[order.dest_node]])
+
+    vehicle.status = "en_route"
+    vehicle.node = order.dest_node
+    vehicle.drive_time += t_to_load + t_load_to_dest
+    vehicle.busy_time += t_to_load + SERVICE_TIME + t_load_to_dest
+    vehicle.free_at = now + t_to_load + SERVICE_TIME + t_load_to_dest
+
+    state.pending.remove(order.id)
+    state.in_progress.add(order.id)
+
+    state.log.append(
+        (
+            now,
+            "assignment_issued",
+            {
+                "vehicle_id": vehicle.id,
+                "order_id": order.id,
+                "t_to_load": t_to_load,
+                "t_load_to_dest": t_load_to_dest,
+                "free_at": vehicle.free_at,
+            },
+        )
+    )
+    return vehicle.free_at
+
+
+def on_vehicle_free(
+    state: FleetState, vehicle_id: int, order_id: int, now: float
+) -> float | None:
+    """Complete the vehicle's order; start a break if the driving limit is reached.
+
+    Moves the order from in_progress to completed and writes a 'vehicle_free'
+    log record. If the vehicle's drive_time is at least DRIVE_LIMIT, it calls
+    start_break, which writes 'break_started'; otherwise the vehicle becomes
+    idle.
+
+    Args:
+        state: The shared fleet state, modified in place.
+        vehicle_id: The vehicle that has just delivered.
+        order_id: The order it delivered.
+        now: Current simulation time (the delivery time).
+
+    Returns:
+        The break end time if a break was started, so the event loop can
+        schedule BREAK_END; None otherwise.
+    """
+    state.in_progress.remove(order_id)
+    state.completed[order_id] = now
+    state.log.append(
+        (now, "vehicle_free", {"vehicle_id": vehicle_id, "order_id": order_id})
+    )
+
+    vehicle = state.vehicles[vehicle_id]
+    if vehicle.drive_time >= DRIVE_LIMIT:
+        return start_break(state, vehicle_id, now)
+    vehicle.status = "idle"
+    return None
+
+
+def start_break(state: FleetState, vehicle_id: int, now: float) -> float:
+    """Put the vehicle on its mandatory break.
+
+    Sets status to 'on_break' and free_at to now + BREAK_DURATION, and writes
+    a 'break_started' log record. Called from on_vehicle_free and from the
+    break rule in the event loop.
+
+    Args:
+        state: The shared fleet state, modified in place.
+        vehicle_id: The vehicle that starts its break.
+        now: Current simulation time.
+
+    Returns:
+        The break end time; the event loop schedules BREAK_END at this time.
+    """
+    vehicle = state.vehicles[vehicle_id]
+    vehicle.status = "on_break"
+    vehicle.free_at = now + BREAK_DURATION
+    state.log.append(
+        (now, "break_started", {"vehicle_id": vehicle_id, "until": vehicle.free_at})
+    )
+    return vehicle.free_at
+
+
+def on_break_end(state: FleetState, vehicle_id: int, now: float) -> None:
+    """End the vehicle's break: reset its driving time and make it idle.
+
+    Writes a 'break_ended' log record.
+
+    Args:
+        state: The shared fleet state, modified in place.
+        vehicle_id: The vehicle whose break ends.
+        now: Current simulation time.
+    """
+    vehicle = state.vehicles[vehicle_id]
+    vehicle.drive_time = 0.0
+    vehicle.status = "idle"
+    state.log.append((now, "break_ended", {"vehicle_id": vehicle_id}))
+
+
+def escalate_waiting(state: FleetState, now: float) -> None:
+    """Log every pending order that has waited longer than ESCALATION_WAIT.
+
+    The strategic tier reduced to logging. Pending orders are processed in
+    id order, so the log is deterministic. An order is escalated when
+    now - arrival > ESCALATION_WAIT (strictly), and at most once: its id is
+    added to state.escalated. Writes one 'escalation' record per escalated
+    order.
+
+    Args:
+        state: The shared fleet state, modified in place.
+        now: Current simulation time.
+    """
+    for order_id in sorted(state.pending):
+        if order_id in state.escalated:
+            continue
+        waited = now - state.orders[order_id].arrival
+        if waited > ESCALATION_WAIT:
+            state.log.append(
+                (now, "escalation", {"order_id": order_id, "waited": waited})
+            )
+            state.escalated.add(order_id)
+
+
+def on_order_arrival(state: FleetState, order: Order, now: float) -> None:
+    """Register a newly arrived order as pending.
+
+    Adds the order to state.orders and its id to state.pending, and writes an
+    'order_arrived' log record.
+
+    Args:
+        state: The shared fleet state, modified in place.
+        order: The order that has arrived.
+        now: Current simulation time.
+    """
+    state.orders[order.id] = order
+    state.pending.add(order.id)
+    state.log.append((now, "order_arrived", {"order_id": order.id}))
+
+
+def on_jam_start(state: FleetState, jam: Jam, now: float) -> None:
+    """Register a jam as active.
+
+    Adds the jam to state.active_jams and writes a 'jam_started' log record.
+    The travel-time matrix is not part of the state; the event loop rebuilds
+    it.
+
+    Args:
+        state: The shared fleet state, modified in place.
+        jam: The jam that starts.
+        now: Current simulation time.
+    """
+    state.active_jams[jam.id] = jam
+    state.log.append((now, "jam_started", {"jam_id": jam.id}))
+
+
+def on_jam_end(state: FleetState, jam_id: int, now: float) -> None:
+    """Remove a jam from the active set.
+
+    Removes the jam from state.active_jams and writes a 'jam_ended' log
+    record.
+
+    Args:
+        state: The shared fleet state, modified in place.
+        jam_id: The id of the jam that ends.
+        now: Current simulation time.
+    """
+    del state.active_jams[jam_id]
+    state.log.append((now, "jam_ended", {"jam_id": jam_id}))
+
+
+def run_simulation(
+    state: FleetState,
+    orders: list[Order],
+    jams: list[Jam],
+    policy: Policy,
+    G: nx.MultiDiGraph[int],
+    tt0: npt.NDArray[np.float64],
+    index: dict[int, int],
+    key_nodes: list[int],
+    horizon: float,
+) -> FleetState:
+    """Run the discrete-event simulation with the given dispatch policy.
+
+    Events wait in a priority queue as (time, priority, seq, kind, payload);
+    at equal times the priority puts state changes (jams 0, vehicle free and
+    break end 1, order arrival 2) before the dispatch tick (3), and seq keeps
+    the order deterministic. The state changes only through the Component 7
+    functions; this loop itself writes only state.cycle_times and
+    state.end_time. On every jam start or end, the travel-time matrix is
+    rebuilt from G and the active jams, or reset to tt0 when none is active.
+
+    A dispatch tick: (1) call the policy, timing only that call; (2) apply
+    its assignments and schedule VEHICLE_FREE; (3) break rule: in id order,
+    an idle vehicle for which no pending order is feasible, but at least one
+    fails only on drive time, starts its break; (4) escalate long waits;
+    (5) schedule the next tick if orders can still arrive or are pending or
+    in progress.
+
+    The run stops right after the VEHICLE_FREE that completes the last order
+    (normal stop); when the next event lies beyond horizon + DRAIN_LIMIT
+    (drain cap, warning, end_time = horizon + DRAIN_LIMIT); after more than
+    MAX_EVENTS processed events (safety stop, error); or when the queue is
+    empty. Except for the drain cap, end_time is the time of the last
+    processed event.
+
+    Args:
+        state: A fresh fleet state from make_fleet; modified in place.
+        orders: All orders of the scenario, sorted by arrival time.
+        jams: All jams of the scenario.
+        policy: The decision rule, dispatch_policy or baseline_policy.
+        G: The original road network; never modified.
+        tt0: Jam-free travel-time matrix over key_nodes.
+        index: Mapping from OSM node id to position in tt0.
+        key_nodes: The base node followed by the candidate nodes.
+        horizon: End of the order arrival window (seconds).
+
+    Returns:
+        The same state object, after the run.
+
+    Raises:
+        RuntimeError: If a rebuilt matrix has a different index from tt0.
+    """
+    priority = {
+        "JAM_START": 0,
+        "JAM_END": 0,
+        "VEHICLE_FREE": 1,
+        "BREAK_END": 1,
+        "ORDER_ARRIVAL": 2,
+        "DISPATCH_TICK": 3,
+    }
+    # Payload: jam id, (vehicle id, order id), vehicle id, order id or None.
+    queue: list[tuple[float, int, int, str, Any]] = []
+    seq = 0
+
+    def push(t: float, kind: str, payload: Any) -> None:
+        nonlocal seq
+        heapq.heappush(queue, (float(t), priority[kind], seq, kind, payload))
+        seq += 1
+
+    def current_matrix() -> npt.NDArray[np.float64]:
+        if not state.active_jams:
+            return tt0
+        new_tt, new_index = build_travel_time_matrix(
+            jammed_graph(G, state.active_jams), key_nodes
+        )
+        if new_index != index:
+            msg = "rebuilt travel-time matrix has a different index from tt0"
+            raise RuntimeError(msg)
+        return new_tt
+
+    orders_by_id = {order.id: order for order in orders}
+    jams_by_id = {jam.id: jam for jam in jams}
+    for order in orders:
+        push(order.arrival, "ORDER_ARRIVAL", order.id)
+    for jam in jams:
+        push(jam.start, "JAM_START", jam.id)
+        push(jam.end, "JAM_END", jam.id)
+    push(0.0, "DISPATCH_TICK", None)
+
+    tt = tt0
+    drain_cap = horizon + DRAIN_LIMIT
+    now = 0.0
+    processed = 0
+    while queue:
+        if queue[0][0] > drain_cap:
+            logger.warning(
+                "Drain cap reached: next event at %.1f s is beyond %.1f s; "
+                "%d orders unserved",
+                queue[0][0],
+                drain_cap,
+                len(state.orders) - len(state.completed),
+            )
+            state.end_time = drain_cap
+            return state
+
+        now, _, _, kind, payload = heapq.heappop(queue)
+        processed += 1
+
+        if kind == "JAM_START":
+            on_jam_start(state, jams_by_id[payload], now)
+            tt = current_matrix()
+        elif kind == "JAM_END":
+            on_jam_end(state, payload, now)
+            tt = current_matrix()
+        elif kind == "VEHICLE_FREE":
+            vehicle_id, order_id = payload
+            break_end = on_vehicle_free(state, vehicle_id, order_id, now)
+            if break_end is not None:
+                push(break_end, "BREAK_END", vehicle_id)
+            if len(state.completed) == len(orders):
+                break  # normal stop: the last order has been delivered
+        elif kind == "BREAK_END":
+            on_break_end(state, payload, now)
+        elif kind == "ORDER_ARRIVAL":
+            on_order_arrival(state, orders_by_id[payload], now)
+        elif kind == "DISPATCH_TICK":
+            # Step 1: run the policy; only this call is timed.
+            start = time.perf_counter()
+            assignments = policy(state, now, tt, index)
+            state.cycle_times.append((time.perf_counter() - start) * 1000.0)
+            # Step 2: apply the assignments.
+            for a in assignments:
+                free_at = apply_assignment(state, a, tt, index, now)
+                push(free_at, "VEHICLE_FREE", (a.vehicle_id, a.order_id))
+            # Step 3: break rule, idle vehicles in id order.
+            pending = [state.orders[oid] for oid in sorted(state.pending)]
+            for vehicle_id in sorted(state.vehicles):
+                vehicle = state.vehicles[vehicle_id]
+                if vehicle.status != "idle":
+                    continue
+                if any(is_feasible(vehicle, o, tt, index) for o in pending):
+                    continue
+                if any(
+                    fails_only_on_drive_time(vehicle, o, tt, index) for o in pending
+                ):
+                    break_end = start_break(state, vehicle_id, now)
+                    push(break_end, "BREAK_END", vehicle_id)
+            # Step 4: escalation.
+            escalate_waiting(state, now)
+            # Step 5: next tick only while there is or will be work.
+            if now < horizon or state.pending or state.in_progress:
+                push(now + TICK, "DISPATCH_TICK", None)
+
+        if processed > MAX_EVENTS:
+            logger.error("Safety stop after %d events at %.1f s", processed, now)
+            break
+
+    state.end_time = now
+    return state
 
