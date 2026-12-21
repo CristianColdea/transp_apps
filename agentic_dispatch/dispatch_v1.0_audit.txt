@@ -1,0 +1,496 @@
+AUDIT OF dispatch.py (v1.0)
+Against:
+  - agentic_dispatch_constitution.md
+  - agentic_dispatch_decomposition.md (Revision 5)
+Scope: Components 2, 3, 5, 6, 7, 8 and 9, plus whole-script audit (items 5-8)
+================================================================================
+
+
+NUMBERED FINDINGS
+--------------------------------------------------------------------------------
+
+1. Unpinned live OpenStreetMap download
+   - Function & lines: build_network, dispatch.py lines 186-195
+   - Class: risk
+   - Fault: specification
+   - Evidence: agentic_dispatch_constitution.md (line 22) mandates that "Output
+     must be reproducible: a fixed random seed governs all stochastic elements",
+     while agentic_dispatch_decomposition.md (lines 80-91) specifies
+     ox.graph_from_place(place, network_type='drive') with no Overpass snapshot
+     timestamp. Whenever data/antwerp_drive.graphml is absent (on a fresh
+     machine or after deleting the cache per the cache rule), build_network
+     queries live OpenStreetMap data; ongoing map edits alter node sets and edge
+     speeds, changing sample_candidates and every downstream simulation result
+     despite fixed SEED.
+
+2. First-run vs cached-run speed_kph type and serialization path
+   - Function & lines: build_network, dispatch.py lines 33 and 186-195
+   - Class: style
+   - Fault: both
+   - Evidence: MAX_SPEED_KPH is typed int = 90 (dispatch.py line 33), so on an
+     uncached run min(data["speed_kph"], MAX_SPEED_KPH) (dispatch.py line 192,
+     matching agentic_dispatch_decomposition.md line 88) stores Python int 90 on
+     capped edges and returns the in-memory G directly, whereas subsequent runs
+     load from GraphML via ox.load_graphml (dispatch.py line 187), which
+     deserializes speed_kph as float 90.0 and round-trips edge attributes
+     through XML text.
+
+3. Unspecified private helper and floating-point addition order mismatch with
+   apply_assignment
+   - Function & lines: _feasibility_conditions (dispatch.py lines 419-448),
+     is_feasible (lines 472-473), fails_only_on_drive_time (lines 497-498), and
+     apply_assignment (lines 588-593)
+   - Class: risk
+   - Fault: specification (for parenthesization) and code (unrequested private
+     helper _feasibility_conditions, benign factoring)
+   - Evidence: agentic_dispatch_decomposition.md (lines 194-209) specifies only
+     is_feasible and fails_only_on_drive_time; _feasibility_conditions is an
+     unrequested private helper. More substantively, _feasibility_conditions
+     evaluates (vehicle.drive_time + t_to_load) + t_load_to_dest <= DRIVE_LIMIT
+     left-to-right with np.float64 operands (dispatch.py lines 444-446,
+     following agentic_dispatch_decomposition.md line 202), whereas
+     apply_assignment evaluates vehicle.drive_time + (t_to_load + t_load_to_dest)
+     in Python float (dispatch.py lines 588-593, following
+     agentic_dispatch_decomposition.md line 268). Because IEEE 754 addition is
+     non-associative, a boundary trip at DRIVE_LIMIT can pass is_feasible
+     (<= 16200.0) yet set vehicle.drive_time 1 ULP above DRIVE_LIMIT in
+     apply_assignment (contradicting agentic_dispatch_decomposition.md line
+     221), or land 1 ULP below DRIVE_LIMIT and skip the immediate break in
+     on_vehicle_free.
+
+4. Rested vehicles (drive_time == 0.0) enter repeated breaks when
+   t_to_load + t_load_to_dest > DRIVE_LIMIT
+   - Function & lines: fails_only_on_drive_time (dispatch.py lines 476-499) and
+     run_simulation (lines 895-906)
+   - Class: risk
+   - Fault: specification
+   - Evidence: agentic_dispatch_decomposition.md (lines 206-215) defines
+     fails_only_on_drive_time as conditions 1 and 2 holding and condition 3
+     failing, while stating "the vehicle goes on break when rest is the only
+     thing preventing it from serving waiting work" (repeated in dispatch.py
+     lines 484-485: "so rest is the only obstacle"). generate_orders
+     (dispatch.py lines 340-342) only checks
+     tt0[base, load] + tt0[load, dest] <= DRIVE_LIMIT (jam-free, from
+     base_node). Under a heavy jam (speed_factor down to 0.3) or from a
+     non-base delivery node vehicle.node != base_node (especially when scaled
+     beyond Antwerp as noted in agentic_dispatch_decomposition.md line 175),
+     t_to_load + t_load_to_dest can exceed DRIVE_LIMIT even when
+     vehicle.drive_time == 0.0. Both the docstring and specification prose are
+     then false: fails_only_on_drive_time returns True for an already-rested
+     vehicle, and Step 3 of run_simulation puts it into repeated 45-minute
+     breaks that reset drive_time from 0.0 to 0.0.
+
+5. Additive EPS_CAP term can override real sub-second travel-time differences
+   and diverges from baseline_policy tie-breaking
+   - Function & lines: dispatch_policy (dispatch.py lines 509-516, 542-546) and
+     baseline_policy (lines 929-933, 958-965)
+   - Class: risk
+   - Fault: specification
+   - Evidence: agentic_dispatch_decomposition.md (line 241, echoed in
+     dispatch.py lines 511-513) describes EPS_CAP * vehicle.capacity and
+     EPS_ID * vehicle.id as tie-breaking terms "far too small to override a
+     real difference in travel time", and agentic_dispatch_decomposition.md
+     (line 367) states that baseline_policy breaks ties "as in the dispatcher".
+     Because tt holds continuous float64 values (especially under jammed
+     division by speed_factor, or unrounded ox.add_edge_travel_times in OSMnx
+     2.x), two distinct routes can differ by less than
+     EPS_CAP * (24.0 - 1.2) = 0.0228 s (or 0.0228 * k s across k batch
+     assignments). Even with a single pending order, if a 24.0 t vehicle is
+     0.01 s closer than a 1.2 t vehicle, baseline_policy's lexicographic tuple
+     (float(tt[...]), v.capacity, v.id) picks the 24.0 t vehicle whereas
+     dispatch_policy picks the 1.2 t vehicle.
+
+6. Assignment.issued_at is populated by policies but ignored by
+   apply_assignment
+   - Function & lines: apply_assignment, dispatch.py lines 560-614
+   - Class: style
+   - Fault: specification
+   - Evidence: agentic_dispatch_decomposition.md (lines 45-48 and 239) requires
+     every Assignment to store issued_at=now, yet lines 263-268 pass now: float
+     separately to apply_assignment, which never reads or checks a.issued_at.
+
+7. Upfront busy_time accounting inflates fleet_utilization_pct (potentially
+   > 100%) at drain-cap and safety stops
+   - Function & lines: apply_assignment (dispatch.py lines 594-595) and
+     compute_metrics (lines 991-995)
+   - Class: error
+   - Fault: specification
+   - Evidence: Following agentic_dispatch_decomposition.md (line 268),
+     apply_assignment adds the entire future duration
+     t_to_load + SERVICE_TIME + t_load_to_dest to vehicle.busy_time at
+     assignment time now. When run_simulation stops at the drain cap
+     (state.end_time = horizon + DRAIN_LIMIT) or a safety stop
+     (state.end_time = now) while vehicles are en_route with
+     free_at > state.end_time, compute_metrics divides sum(v.busy_time) by
+     len(state.vehicles) * state.end_time (agentic_dispatch_decomposition.md
+     line 375, dispatch.py line 995). Unelapsed busy time occurring after
+     state.end_time (free_at - state.end_time) is included in the numerator
+     while excluded from the denominator, contradicting
+     agentic_dispatch_decomposition.md line 357 ("so utilisation refers to the
+     full observed window") and allowing fleet_utilization_pct to exceed 100%
+     at an early safety stop.
+
+8. Missing ValueError for unknown event kinds in run_simulation
+   - Function & lines: run_simulation, dispatch.py lines 809-810, 824-827, and
+     868-912
+   - Class: error
+   - Fault: code
+   - Evidence: agentic_dispatch_decomposition.md (line 359) explicitly states:
+     "An unknown event kind raises ValueError." In dispatch.py line 826, push
+     looks up priority[kind] (raising KeyError, not ValueError), the if / elif
+     dispatch chain (lines 868-911) lacks an else: raise ValueError(...) clause
+     so an unknown kind in queue silently does nothing while advancing now and
+     processed, and ValueError is absent from the docstring's Raises: section
+     (lines 809-810).
+
+9. Inaccurate run_simulation docstring stating state is returned by make_fleet
+   - Function & lines: run_simulation, dispatch.py line 796
+   - Class: style
+   - Fault: code (echoing loose wording in agentic_dispatch_decomposition.md
+     line 361)
+   - Evidence: Line 796 documents "state: A fresh fleet state from make_fleet;
+     modified in place.", whereas make_fleet (dispatch.py lines 351-356)
+     returns list[Vehicle], which main wraps in FleetState(vehicles=...)
+     (lines 1054-1055).
+
+10. Simultaneous final VEHICLE_FREE and BREAK_END depend on arbitrary seq push
+    order
+    - Function & lines: run_simulation, dispatch.py lines 815-816 and 874-882
+    - Class: risk
+    - Fault: specification
+    - Evidence: agentic_dispatch_decomposition.md (lines 334-335) gives both
+      VEHICLE_FREE and BREAK_END priority 1, breaking ties by seq, and stops
+      immediately when VEHICLE_FREE reaches len(state.completed) == len(orders)
+      (dispatch.py lines 879-880). If another vehicle has a BREAK_END at the
+      exact timestamp of the final VEHICLE_FREE, whether that break ends
+      (status = "idle", drive_time = 0.0, break_ended logged) or is discarded
+      depends on which event was pushed earlier in simulation history. Also,
+      simultaneous priority-0 jam events (JAM_START/JAM_END) at the same
+      timestamp each call current_matrix() (lines 868-873), rebuilding the full
+      travel-time matrix redundantly before the next priority tier runs (and
+      even right before a simultaneous final VEHICLE_FREE exits).
+
+11. Unlisted math library import
+    - Function & lines: Top-level import and compute_metrics, dispatch.py line 5
+      and lines 989-1002
+    - Class: style
+    - Fault: code
+    - Evidence: agentic_dispatch_constitution.md (lines 19-23) enumerates the
+      allowed libraries (including standard-library modules logging,
+      dataclasses, heapq, random, typing, pathlib, time) and states: "The listed
+      libraries are the only ones to be used." dispatch.py imports math solely
+      for math.nan in compute_metrics, where built-in float("nan") or np.nan was
+      already available.
+
+12. compute_metrics raises ZeroDivisionError on an empty fleet with non-zero
+    end_time and diverges from documented nan cases
+    - Function & lines: compute_metrics, dispatch.py lines 980-1003
+    - Class: error
+    - Fault: both
+    - Evidence: agentic_dispatch_decomposition.md (line 379) states: "If no
+      order is completed, mean_time_in_system_min is nan; if end_time is 0,
+      fleet_utilization_pct is nan. compute_metrics never raises." In
+      dispatch.py lines 992-995, only state.end_time == 0.0 is guarded; if
+      len(state.vehicles) == 0 and state.end_time > 0.0 (e.g., after hitting
+      drain_cap), line 995 divides by 0 * state.end_time and raises
+      ZeroDivisionError, violating "compute_metrics never raises." Conversely,
+      lines 1001-1002 add nan fallbacks for mean_cycle_ms and max_cycle_ms when
+      state.cycle_times is empty (documented in docstring line 986), which are
+      absent from Decomposition line 379's explicit nan list yet required to
+      prevent ZeroDivisionError / ValueError on empty cycle_times.
+
+13. unserved_orders omits not-yet-arrived scenario orders at a pre-horizon
+    safety stop
+    - Function & lines: compute_metrics, dispatch.py lines 982-983 and 990
+    - Class: error
+    - Fault: specification
+    - Evidence: agentic_dispatch_decomposition.md (line 357) states: "Orders not
+      in completed at that moment are unserved (zero after a normal stop;
+      non-zero only after the drain cap or the safety stop)", and docstring
+      lines 982-983 describe unserved_orders as "(orders not completed)".
+      However, agentic_dispatch_decomposition.md (line 374) defines
+      unserved_orders over state.orders (sum(1 for i in state.orders if i not in
+      state.completed), line 990), and orders enter state.orders only when
+      on_order_arrival runs (line 724). At a safety stop (processed > MAX_EVENTS)
+      occurring while now < horizon, all scenario orders with arrival > now are
+      absent from state.orders and omitted from unserved_orders (which can even
+      evaluate to 0.0 at a safety stop if all arrived orders so far are
+      completed).
+
+14. logging.basicConfig without force=True truncates results/run.log and leaks a
+    handler if root logging is already configured
+    - Function & lines: main, dispatch.py lines 1019-1026
+    - Class: risk
+    - Fault: code
+    - Evidence: logging.FileHandler(results / "run.log", mode="w",
+      encoding="utf-8") opens and truncates results/run.log before
+      logging.basicConfig checks existing root handlers. If main() is called
+      twice in a process or from an environment (test runner, REPL, notebook)
+      with an active root handler, basicConfig silently discards handlers,
+      leaving results/run.log empty (0 bytes) and leaking an unclosed file
+      descriptor.
+
+15. Non-reproducible output files and cold-start timing asymmetry in main
+    - Function & lines: main, dispatch.py lines 1019-1026 and 1048-1086
+    - Class: risk
+    - Fault: specification
+    - Evidence: agentic_dispatch_constitution.md (lines 21-22) requires file/map
+      outputs to be reproducible under a fixed seed, while
+      agentic_dispatch_decomposition.md (lines 376-377 and 412) writes live
+      time.perf_counter() cycle timings into results/metrics.csv, wall-clock
+      timestamps and runtimes into results/run.log, and Folium HTML (which
+      generates random UUID4 element IDs on every render) into results/map.html.
+      Furthermore, "dispatcher" always runs before "baseline" (dispatch.py lines
+      1048-1063) with no warm-up call, charging cold-cache / first-call SciPy
+      overhead to "dispatcher"'s max_cycle_ms.
+
+
+PER-FUNCTION CHECKLIST (COMPONENTS 2, 3, 5, 6, 7, 8 AND 9)
+--------------------------------------------------------------------------------
+
+- build_network (L169-L195)
+  * Deviations from spec: None
+  * Unrequested behaviour: None
+  * Reproducibility risks: Findings 1, 2
+  * Type-hint / docstring inaccuracies: Finding 2 (int vs float speed_kph on
+    first run)
+
+- build_travel_time_matrix (L198-L232)
+  * Deviations from spec: None
+  * Unrequested behaviour: None
+  * Reproducibility risks: None
+  * Type-hint / docstring inaccuracies: None
+
+- jammed_graph (L235-L282)
+  * Deviations from spec: None
+  * Unrequested behaviour: None
+  * Reproducibility risks: None
+  * Type-hint / docstring inaccuracies: None
+
+- _feasibility_conditions (L419-L448)
+  * Deviations from spec: Finding 3 (1-ULP sum associativity vs
+    apply_assignment)
+  * Unrequested behaviour: Finding 3 (private helper not in spec)
+  * Reproducibility risks: None
+  * Type-hint / docstring inaccuracies: None
+
+- is_feasible (L450-L474)
+  * Deviations from spec: Finding 3 (via _feasibility_conditions)
+  * Unrequested behaviour: None
+  * Reproducibility risks: None
+  * Type-hint / docstring inaccuracies: None
+
+- fails_only_on_drive_time (L476-L499)
+  * Deviations from spec: Finding 3 (via _feasibility_conditions)
+  * Unrequested behaviour: None
+  * Reproducibility risks: None
+  * Type-hint / docstring inaccuracies: Finding 4 ("so rest is the only
+    obstacle" false when drive_time == 0.0)
+
+- Policy (L164-L166)
+  * Deviations from spec: None
+  * Unrequested behaviour: None
+  * Reproducibility risks: None
+  * Type-hint / docstring inaccuracies: None
+
+- dispatch_policy (L501-L558)
+  * Deviations from spec: None (matches spec formula)
+  * Unrequested behaviour: None
+  * Reproducibility risks: None
+  * Type-hint / docstring inaccuracies: Finding 5 (EPS_CAP is not strictly a
+    tie-breaker on continuous tt)
+
+- apply_assignment (L560-L614)
+  * Deviations from spec: Finding 7 (inflates window utilization at non-normal
+    stops)
+  * Unrequested behaviour: None (Finding 6: a.issued_at unused per spec)
+  * Reproducibility risks: None
+  * Type-hint / docstring inaccuracies: None
+
+- on_vehicle_free (L616-L646)
+  * Deviations from spec: None
+  * Unrequested behaviour: None
+  * Reproducibility risks: None
+  * Type-hint / docstring inaccuracies: None
+
+- start_break (L649-L670)
+  * Deviations from spec: None
+  * Unrequested behaviour: None
+  * Reproducibility risks: None
+  * Type-hint / docstring inaccuracies: None
+
+- on_break_end (L673-L686)
+  * Deviations from spec: None
+  * Unrequested behaviour: None
+  * Reproducibility risks: None
+  * Type-hint / docstring inaccuracies: None
+
+- escalate_waiting (L689-L710)
+  * Deviations from spec: None
+  * Unrequested behaviour: None (sorts pending for deterministic log)
+  * Reproducibility risks: None
+  * Type-hint / docstring inaccuracies: None
+
+- on_order_arrival (L713-L726)
+  * Deviations from spec: None
+  * Unrequested behaviour: None
+  * Reproducibility risks: None
+  * Type-hint / docstring inaccuracies: None
+
+- on_jam_start (L729-L742)
+  * Deviations from spec: None
+  * Unrequested behaviour: None
+  * Reproducibility risks: None
+  * Type-hint / docstring inaccuracies: None
+
+- on_jam_end (L745-L757)
+  * Deviations from spec: None
+  * Unrequested behaviour: None
+  * Reproducibility risks: None
+  * Type-hint / docstring inaccuracies: None
+
+- run_simulation (L760-L919)
+  * Deviations from spec: Finding 8 (missing ValueError on unknown event kind)
+  * Unrequested behaviour: Finding 4 (repeated breaks when drive_time == 0.0)
+  * Reproducibility risks: Finding 10 (seq-dependent final BREAK_END)
+  * Type-hint / docstring inaccuracies: Findings 8 (Raises: omits ValueError),
+    9 (state "from make_fleet")
+
+- baseline_policy (L921-L970)
+  * Deviations from spec: Finding 5 (tie-breaking differs from dispatch_policy)
+  * Unrequested behaviour: None
+  * Reproducibility risks: None
+  * Type-hint / docstring inaccuracies: None
+
+- compute_metrics (L973-L1003)
+  * Deviations from spec: Findings 11 (import math), 12 (ZeroDivisionError on
+    empty fleet)
+  * Unrequested behaviour: Finding 12 (nan on empty cycle_times)
+  * Reproducibility risks: None
+  * Type-hint / docstring inaccuracies: Findings 12 (nan condition for
+    utilization), 13 (unserved_orders wording)
+
+- main (L1006-L1087)
+  * Deviations from spec: None
+  * Unrequested behaviour: None
+  * Reproducibility risks: Findings 14, 15
+  * Type-hint / docstring inaccuracies: None
+
+
+WHOLE-SCRIPT AUDIT
+--------------------------------------------------------------------------------
+
+5. State invariants
+   - Order partition (pending, in_progress, completed): Holds after every event
+     for valid scenario inputs (distinct order.id values, as produced by
+     generate_orders) and 1-to-1 policies over state.pending (both
+     dispatch_policy and baseline_policy). Initially all four collections
+     (orders, pending, in_progress, completed) are empty. Each ORDER_ARRIVAL
+     inserts a distinct order.id into state.orders and state.pending;
+     apply_assignment atomically moves order.id from pending to in_progress
+     (remove then add); on_vehicle_free atomically moves order.id from
+     in_progress to completed. No other code mutates these sets. (Note: neither
+     on_order_arrival nor apply_assignment defensively checks for duplicate
+     order.id inputs or duplicate vehicle_id assignments from an arbitrary
+     third-party Policy.)
+   - Vehicle status vs scheduled events: Holds after every event throughout
+     execution. While run_simulation is running, each vehicle v obeys an exact
+     bijection with events in queue:
+       * v.status == "idle"     <=> 0 VEHICLE_FREE and 0 BREAK_END events for v;
+       * v.status == "en_route" <=> 1 VEHICLE_FREE event (at t == v.free_at >
+                                    now) and 0 BREAK_END events for v;
+       * v.status == "on_break" <=> 1 BREAK_END event (at t == v.free_at > now)
+                                    and 0 VEHICLE_FREE events for v.
+     Upon loop exit (break or return), queue is discarded: at a normal stop no
+     vehicle is en_route, though vehicles may remain on_break (per
+     agentic_dispatch_decomposition.md line 353); at a drain cap or safety stop
+     vehicles may remain en_route or on_break with free_at > state.end_time.
+
+6. Event ordering
+   - Cross-tier simultaneous events (JAM_START/JAM_END 0 < VEHICLE_FREE/
+     BREAK_END 1 < ORDER_ARRIVAL 2 < DISPATCH_TICK 3): Correct. At any shared
+     timestamp t, jam updates rebuild tt first, vehicle completions and break
+     completions update fleet availability second, order arrivals populate
+     state.pending third, and DISPATCH_TICK runs last with a completely
+     up-to-date state and tt. Nor can the tick chain terminate prematurely at
+     now == horizon (dispatch.py line 910): any ORDER_ARRIVAL at t <= horizon
+     has priority 2 < 3, so it is already in state.pending before DISPATCH_TICK
+     tests now < horizon or state.pending or state.in_progress.
+   - Same-tier simultaneous events: Two minor issues exist (Finding 10):
+     (1) Priority 1 (VEHICLE_FREE vs BREAK_END): When the VEHICLE_FREE that
+         completes the final order shares its exact timestamp with another
+         vehicle's BREAK_END, seq (historical push order) determines whether
+         BREAK_END runs before the break statement (dispatch.py lines 879-880),
+         affecting final vehicle.status, vehicle.drive_time, and state.log (but
+         none of the five metrics).
+     (2) Priority 0 (JAM_START vs JAM_END): For distinct jams, active-set
+         insertion and deletion commute, so the tt seen by priority 1-3 events
+         at timestamp t is independent of order; however, current_matrix() runs
+         on each individual jam event rather than once per timestamp, performing
+         redundant full-network Dijkstra rebuilds (including when a JAM_START
+         shares the timestamp of the final VEHICLE_FREE).
+
+7. Fair comparison
+   - Shared inputs and environment: Both runs receive identical immutable orders
+     and jams, identical G, tt0, index, key_nodes, and horizon, and identically
+     seeded fresh FleetState instances from make_fleet(..., SEED + 2)
+     (dispatch.py lines 1053-1059). Neither policy nor run_simulation mutates G,
+     tt0, orders, jams, index, or key_nodes. Both policies use the same
+     is_feasible filter, break rule, jam rebuilds, and state-update functions.
+   - Two subtle asymmetries prevent differences from coming exclusively from
+     batch vs greedy assignment:
+     (1) Pair-cost / tie-break rule (Finding 5): dispatch_policy trades up to
+         0.0228 s of travel time per vehicle (EPS_CAP * delta_capacity) to use a
+         smaller vehicle, whereas baseline_policy uses strict lexicographic
+         ordering (travel_time, capacity, id). Thus the two policies can pick
+         different vehicles even when only one order is pending.
+     (2) Execution order in timing (Finding 15): main always runs "dispatcher"
+         first and "baseline" second with no warm-up call, charging cold-start
+         overhead to "dispatcher"'s cycle-time metrics.
+
+8. Metrics across stop types
+   - mean_time_in_system_min: Matches its definition
+     (agentic_dispatch_decomposition.md line 373) at all three stops (averaging
+     completed[i] - orders[i].arrival over state.completed, or nan if empty).
+     Note that at drain-cap and safety stops it is right-censored because
+     unfinished orders are excluded by definition.
+   - unserved_orders: Accurate at normal stop (0.0) and drain cap (since
+     drain_cap >= horizon and all orders arrive in [0, horizon),
+     len(state.orders) == len(orders)). Inaccurate at a pre-horizon safety stop
+     (Finding 13): counts only arrived orders in state.orders not in completed,
+     omitting scenario orders with arrival > now (and potentially returning 0.0
+     at a safety stop, contradicting agentic_dispatch_decomposition.md line
+     357).
+   - fleet_utilization_pct: Accurate at normal stop (no vehicle is en_route, so
+     all credited busy_time elapsed within [0, end_time]). Inaccurate at
+     drain-cap and safety stops (Finding 7): apply_assignment credits the entire
+     trip's future busy_time upfront, so en_route vehicles with
+     free_at > end_time contribute post-end_time work to the numerator,
+     overstating utilization over [0, end_time] and potentially exceeding 100%
+     at a safety stop. Also raises ZeroDivisionError instead of returning nan if
+     len(state.vehicles) == 0 and end_time > 0.0 (Finding 12).
+   - mean_cycle_ms and max_cycle_ms: Accurately measure the mean and maximum
+     wall-clock duration of all policy(...) calls executed up to every stop type
+     (returning nan if zero ticks executed, an undocumented extension of
+     Decomposition line 379 noted in Finding 12).
+
+
+SUMMARY
+--------------------------------------------------------------------------------
+
+The audit identified 15 findings across Components 2, 3, 5, 6, 7, 8 and 9:
+  - By class: 4 errors (Findings 7, 8, 12, 13), 7 risks (Findings 1, 3, 4, 5,
+    10, 14, 15), and 4 style issues (Findings 2, 6, 9, 11).
+  - By fault: 4 in code (Findings 8, 9, 11, 14), 9 in the specification
+    (Findings 1, 3, 4, 5, 6, 7, 10, 13, 15), and 2 shared by both (Findings 2,
+    12).
+
+Under normal termination on the cached Antwerp network, dispatch.py preserves
+order and vehicle invariants after every event, orders cross-tier simultaneous
+events properly, and computes all five metrics accurately. Its main defects lie
+in incomplete edge-case and non-normal-stop handling: missing ValueError on
+unknown event kinds (Finding 8), ZeroDivisionError in compute_metrics on an
+empty fleet (Finding 12), overstated fleet_utilization_pct and undercounted
+unserved_orders at drain-cap/safety stops (Findings 7 and 13), and repeated
+breaks on already-rested vehicles whenever a trip exceeds DRIVE_LIMIT
+(Finding 4).
