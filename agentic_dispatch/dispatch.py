@@ -2,16 +2,19 @@ from __future__ import annotations
 
 import heapq
 import logging
+import math
 import random
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
+import folium
 import networkx as nx
 import numpy as np
 import numpy.typing as npt
 import osmnx as ox
+import pandas as pd
 from scipy.optimize import linear_sum_assignment
 
 
@@ -28,6 +31,16 @@ HORIZON: int = 28800
 DRAIN_LIMIT: int = 14400
 MAX_EVENTS: int = 1000000
 MAX_SPEED_KPH: int = 90
+
+PLACE: str = "Antwerp, Belgium"
+GRAPHML_PATH: str = "data/antwerp_drive.graphml"
+DEPOT: tuple[float, float] = (51.2600, 4.3580)  # (lat, lon)
+N_CANDIDATES: int = 200
+N_ORDERS: int = 300
+MIN_TONNAGE: float = 0.2
+N_JAMS: int = 3
+N_VEHICLES: int = 50
+CAPACITIES: list[float] = [1.2, 3.5, 7.0, 24.0]  # tonnes of payload
 
 logger = logging.getLogger(__name__)
 
@@ -903,4 +916,176 @@ def run_simulation(
 
     state.end_time = now
     return state
+
+
+def baseline_policy(
+    state: FleetState,
+    now: float,
+    tt: npt.NDArray[np.float64],
+    index: dict[int, int],
+) -> list[Assignment]:
+    """Greedy baseline: each order, in id order, takes the nearest feasible vehicle.
+
+    The rule a human dispatcher would apply. Pending orders are taken in id
+    (= arrival) order; each takes, among the idle vehicles not yet used in
+    this tick that pass is_feasible, the one with the smallest (travel time
+    to the loading node, capacity, id). Same signature as dispatch_policy, so
+    it fits Policy. The state is only read, never modified.
+
+    Args:
+        state: The shared fleet state.
+        now: Current simulation time, stored as issued_at.
+        tt: Travel-time matrix in seconds (Component 3).
+        index: Mapping from OSM node id to position in tt.
+
+    Returns:
+        One Assignment per served order, sorted by order_id; an empty list if
+        no order can be served.
+    """
+    idle = sorted(
+        (v for v in state.vehicles.values() if v.status == "idle"),
+        key=lambda v: v.id,
+    )
+    used: set[int] = set()
+    assignments: list[Assignment] = []
+    for order_id in sorted(state.pending):
+        order = state.orders[order_id]
+        options = [
+            v for v in idle if v.id not in used and is_feasible(v, order, tt, index)
+        ]
+        if not options:
+            continue
+        best = min(
+            options,
+            key=lambda v: (
+                float(tt[index[v.node], index[order.load_node]]),
+                v.capacity,
+                v.id,
+            ),
+        )
+        used.add(best.id)
+        assignments.append(
+            Assignment(vehicle_id=best.id, order_id=order.id, issued_at=now)
+        )
+    return assignments
+
+
+def compute_metrics(state: FleetState) -> dict[str, float]:
+    """Compute the five performance metrics of a finished run.
+
+    Args:
+        state: The fleet state after run_simulation.
+
+    Returns:
+        A dict with five float values:
+        mean_time_in_system_min (mean of delivery minus arrival time over
+        completed orders, minutes; nan if none completed), unserved_orders
+        (orders not completed), fleet_utilization_pct (total busy time over
+        number of vehicles times end_time, percent; nan if end_time is 0),
+        mean_cycle_ms and max_cycle_ms (policy computation time per tick,
+        milliseconds; nan if no tick was run).
+    """
+    times = [state.completed[i] - state.orders[i].arrival for i in state.completed]
+    mean_tis = sum(times) / len(times) / 60.0 if times else math.nan
+    unserved = sum(1 for i in state.orders if i not in state.completed)
+    busy = sum(v.busy_time for v in state.vehicles.values())
+    if state.end_time == 0.0:
+        utilization = math.nan
+    else:
+        utilization = busy / (len(state.vehicles) * state.end_time) * 100.0
+    cycles = state.cycle_times
+    return {
+        "mean_time_in_system_min": float(mean_tis),
+        "unserved_orders": float(unserved),
+        "fleet_utilization_pct": float(utilization),
+        "mean_cycle_ms": sum(cycles) / len(cycles) if cycles else math.nan,
+        "max_cycle_ms": max(cycles) if cycles else math.nan,
+    }
+
+
+def main() -> None:
+    """Build the scenario, run both policies and write the results.
+
+    Builds the network, snaps the depot to the base node, samples the
+    candidates, builds the jam-free matrix, generates orders, fleet and jams,
+    and runs run_simulation once per policy, each on a fresh state from
+    make_fleet with the same seed. Logs a comparison table and writes
+    results/metrics.csv (one row per policy), results/run.log and
+    results/map.html (base, loading points and delivery points).
+    """
+    Path("data").mkdir(exist_ok=True)
+    results = Path("results")
+    results.mkdir(exist_ok=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=[
+            logging.StreamHandler(),
+            logging.FileHandler(results / "run.log", mode="w", encoding="utf-8"),
+        ],
+    )
+
+    G = build_network(PLACE, GRAPHML_PATH)
+    logger.info("Network: %d nodes, %d edges", len(G), G.number_of_edges())
+    base_node = int(ox.distance.nearest_nodes(G, X=DEPOT[1], Y=DEPOT[0]))
+    candidates = sample_candidates(G, N_CANDIDATES, base_node, SEED)
+    key_nodes = [base_node] + candidates
+    start = time.perf_counter()
+    tt0, index = build_travel_time_matrix(G, key_nodes)
+    logger.info(
+        "Base node %d; travel-time matrix %s built in %.2f s",
+        base_node,
+        tt0.shape,
+        time.perf_counter() - start,
+    )
+    horizon = float(HORIZON)
+    orders = generate_orders(
+        candidates, tt0, index, base_node, N_ORDERS, horizon,
+        MIN_TONNAGE, CAPACITIES, SEED + 1,
+    )
+    jams = generate_jams(G, candidates, N_JAMS, horizon, SEED + 3)
+
+    policies: dict[str, Policy] = {
+        "dispatcher": dispatch_policy,
+        "baseline": baseline_policy,
+    }
+    rows: list[dict[str, Any]] = []
+    for name, policy in policies.items():
+        fleet = make_fleet(N_VEHICLES, base_node, CAPACITIES, SEED + 2)
+        state = FleetState(vehicles={v.id: v for v in fleet})
+        start = time.perf_counter()
+        run_simulation(
+            state, orders, jams, policy, G, tt0, index, key_nodes, horizon
+        )
+        logger.info(
+            "Policy %s: simulation took %.2f s", name, time.perf_counter() - start
+        )
+        rows.append({"policy": name, **compute_metrics(state)})
+
+    metrics = pd.DataFrame(rows).set_index("policy")
+    metrics.to_csv(results / "metrics.csv")
+    logger.info("Comparison:\n%s", metrics.to_string(float_format="%.2f"))
+
+    base_yx = (float(G.nodes[base_node]["y"]), float(G.nodes[base_node]["x"]))
+    fmap = folium.Map(location=base_yx, zoom_start=12)
+    for node in sorted({o.load_node for o in orders}):
+        folium.CircleMarker(
+            location=(float(G.nodes[node]["y"]), float(G.nodes[node]["x"])),
+            radius=4, color="blue", fill=True, tooltip=f"Loading point {node}",
+        ).add_to(fmap)
+    for node in sorted({o.dest_node for o in orders}):
+        folium.CircleMarker(
+            location=(float(G.nodes[node]["y"]), float(G.nodes[node]["x"])),
+            radius=4, color="green", fill=True, tooltip=f"Delivery point {node}",
+        ).add_to(fmap)
+    folium.Marker(
+        location=base_yx, tooltip=f"Base (node {base_node})",
+        icon=folium.Icon(color="red"),
+    ).add_to(fmap)
+    fmap.save(str(results / "map.html"))
+    logger.info("Results written to %s", results.resolve())
+
+
+if __name__ == "__main__":
+    main()
 
