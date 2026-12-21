@@ -1,0 +1,16 @@
+Summary of Results
+
+Experiment 1 — Scarcity sweep (300 orders, 3 jams):
+
+n = 10 to 30: Both policies hit the drain cap (43200.0 s) with unserved orders, so comparable = False and diff_mean_time_in_system_min is left empty. (At n = 25, the dispatcher has lower mean time in system — 96.63 vs. 126.81 min — but more unserved orders — 11 vs. 7 — illustrating why runs with unserved orders cannot be compared by mean time alone.)
+n = 40 (comparable = True): dispatcher 52.24 min vs. baseline 54.14 min (−1.90 min).
+n = 50 (comparable = True): dispatcher 48.62 min vs. baseline 48.96 min (−0.35 min).
+
+Experiment 2 — Scale test (0 unserved orders, drain_cap_hit = False in all runs):
+
+Vehicles	Orders	Policy	max_cycle_ms	wall_time_s
+50	300	dispatcher / baseline	0.23 / 0.18 ms	15.99 / 16.51 s
+100	600	dispatcher / baseline	0.81 / 0.65 ms	16.50 / 16.48 s
+250	1500	dispatcher / baseline	4.03 / 3.32 ms	17.05 / 17.00 s
+
+max_cycle_ms scales roughly quadratically with (vehicles, orders) as expected, reaching 4.03 ms at 250 vehicles / 1,500 orders, while total wall-clock time stays near 16–17 s (dominated by the jam matrix rebuilds).

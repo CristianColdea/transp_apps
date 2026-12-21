@@ -1,0 +1,73 @@
+2026-12-21 20:30:46,322 INFO __main__: Network: 8098 nodes, 18074 edges
+2026-12-21 20:30:50,025 INFO __main__: Base node 437320492; travel-time matrix (201, 201) built in 3.68 s
+2026-12-21 20:30:50,025 INFO __main__: Starting Experiment 1: scarcity sweep ([10, 15, 20, 25, 30, 35, 40, 50])
+2026-12-21 20:31:04,818 WARNING dispatch: Drain cap reached: next event at 43414.2 s is beyond 43200.0 s; 147 orders unserved
+2026-12-21 20:31:04,819 INFO __main__: Scarcity sweep n=10 policy=dispatcher: mean_tis=172.68 min, unserved=147, empty_drive=2.20 min, breaks=0, escalations=207, drain_cap_hit=True (14.79 s)
+2026-12-21 20:31:19,959 WARNING dispatch: Drain cap reached: next event at 43298.0 s is beyond 43200.0 s; 172 orders unserved
+2026-12-21 20:31:19,960 INFO __main__: Scarcity sweep n=10 policy=baseline: mean_tis=267.34 min, unserved=172, empty_drive=9.88 min, breaks=3, escalations=260, drain_cap_hit=True (15.14 s)
+2026-12-21 20:31:35,368 WARNING dispatch: Drain cap reached: next event at 43500.0 s is beyond 43200.0 s; 73 orders unserved
+2026-12-21 20:31:35,368 INFO __main__: Scarcity sweep n=15 policy=dispatcher: mean_tis=157.83 min, unserved=73, empty_drive=3.04 min, breaks=0, escalations=151, drain_cap_hit=True (15.41 s)
+2026-12-21 20:31:50,678 WARNING dispatch: Drain cap reached: next event at 43423.0 s is beyond 43200.0 s; 112 orders unserved
+2026-12-21 20:31:50,678 INFO __main__: Scarcity sweep n=15 policy=baseline: mean_tis=221.89 min, unserved=112, empty_drive=10.27 min, breaks=8, escalations=226, drain_cap_hit=True (15.31 s)
+2026-12-21 20:32:06,741 WARNING dispatch: Drain cap reached: next event at 43500.0 s is beyond 43200.0 s; 22 orders unserved
+2026-12-21 20:32:06,741 INFO __main__: Scarcity sweep n=20 policy=dispatcher: mean_tis=131.55 min, unserved=22, empty_drive=4.07 min, breaks=0, escalations=88, drain_cap_hit=True (16.06 s)
+2026-12-21 20:32:22,403 WARNING dispatch: Drain cap reached: next event at 43219.6 s is beyond 43200.0 s; 46 orders unserved
+2026-12-21 20:32:22,404 INFO __main__: Scarcity sweep n=20 policy=baseline: mean_tis=174.34 min, unserved=46, empty_drive=9.90 min, breaks=11, escalations=172, drain_cap_hit=True (15.66 s)
+2026-12-21 20:32:38,491 WARNING dispatch: Drain cap reached: next event at 43500.0 s is beyond 43200.0 s; 11 orders unserved
+2026-12-21 20:32:38,492 INFO __main__: Scarcity sweep n=25 policy=dispatcher: mean_tis=96.63 min, unserved=11, empty_drive=5.63 min, breaks=0, escalations=46, drain_cap_hit=True (16.09 s)
+2026-12-21 20:32:54,162 WARNING dispatch: Drain cap reached: next event at 43500.0 s is beyond 43200.0 s; 7 orders unserved
+2026-12-21 20:32:54,162 INFO __main__: Scarcity sweep n=25 policy=baseline: mean_tis=126.81 min, unserved=7, empty_drive=10.54 min, breaks=4, escalations=53, drain_cap_hit=True (15.67 s)
+2026-12-21 20:33:09,554 WARNING dispatch: Drain cap reached: next event at 43500.0 s is beyond 43200.0 s; 1 orders unserved
+2026-12-21 20:33:09,555 INFO __main__: Scarcity sweep n=30 policy=dispatcher: mean_tis=75.39 min, unserved=1, empty_drive=7.14 min, breaks=0, escalations=19, drain_cap_hit=True (15.39 s)
+2026-12-21 20:33:25,532 WARNING dispatch: Drain cap reached: next event at 43500.0 s is beyond 43200.0 s; 3 orders unserved
+2026-12-21 20:33:25,532 INFO __main__: Scarcity sweep n=30 policy=baseline: mean_tis=84.20 min, unserved=3, empty_drive=9.53 min, breaks=2, escalations=24, drain_cap_hit=True (15.98 s)
+2026-12-21 20:33:40,959 INFO __main__: Scarcity sweep n=35 policy=dispatcher: mean_tis=57.17 min, unserved=0, empty_drive=7.76 min, breaks=0, escalations=2, drain_cap_hit=False (15.43 s)
+2026-12-21 20:33:56,586 INFO __main__: Scarcity sweep n=35 policy=baseline: mean_tis=59.21 min, unserved=0, empty_drive=9.24 min, breaks=0, escalations=0, drain_cap_hit=False (15.63 s)
+2026-12-21 20:34:12,446 INFO __main__: Scarcity sweep n=40 policy=dispatcher: mean_tis=52.24 min, unserved=0, empty_drive=7.13 min, breaks=0, escalations=0, drain_cap_hit=False (15.86 s)
+2026-12-21 20:34:28,995 INFO __main__: Scarcity sweep n=40 policy=baseline: mean_tis=54.14 min, unserved=0, empty_drive=7.36 min, breaks=0, escalations=0, drain_cap_hit=False (16.55 s)
+2026-12-21 20:34:45,167 INFO __main__: Scarcity sweep n=50 policy=dispatcher: mean_tis=48.62 min, unserved=0, empty_drive=6.07 min, breaks=0, escalations=0, drain_cap_hit=False (16.17 s)
+2026-12-21 20:35:02,319 INFO __main__: Scarcity sweep n=50 policy=baseline: mean_tis=48.96 min, unserved=0, empty_drive=6.08 min, breaks=0, escalations=0, drain_cap_hit=False (17.15 s)
+2026-12-21 20:35:02,324 INFO __main__: Experiment 1 results:
+ n_vehicles     policy  mean_time_in_system_min  unserved_orders  fleet_utilization_pct  mean_cycle_ms  max_cycle_ms  censored_mean_time_in_system_min  mean_empty_drive_min  breaks  escalations     end_time  drain_cap_hit
+         10 dispatcher               172.681300            147.0              96.137438       0.126558      0.664700                        307.412074              2.196253       0          207 43200.000000           True
+         10   baseline               267.343546            172.0              95.057872       0.024009      0.209915                        333.627007              9.880032       3          260 43200.000000           True
+         15 dispatcher               157.830260             73.0              95.340738       0.133313      0.383280                        226.483185              3.044842       0          151 43200.000000           True
+         15   baseline               221.886040            112.0              93.630207       0.025051      0.167716                        264.759642             10.268176       8          226 43200.000000           True
+         20 dispatcher               131.551263             22.0              86.487439       0.128126      0.526521                        153.636633              4.071159       0           88 43200.000000           True
+         20   baseline               174.340818             46.0              93.026987       0.022484      0.063540                        191.971504              9.902583      11          172 43200.000000           True
+         25 dispatcher                96.634360             11.0              74.374987       0.116686      0.389993                        109.026617              5.627168       0           46 43200.000000           True
+         25   baseline               126.808389              7.0              83.010926       0.035726      0.298041                        130.926182             10.536066       4           53 43200.000000           True
+         30 dispatcher                75.388696              1.0              65.527096       0.081707      0.261441                         76.131333              7.143207       0           19 43200.000000           True
+         30   baseline                84.198835              3.0              68.843394       0.054787      0.191550                         86.164764              9.528712       2           24 43200.000000           True
+         35 dispatcher                57.173513              0.0              76.254148       0.057978      0.430820                         57.173513              7.756828       0            2 32247.688723          False
+         35   baseline                59.207054              0.0              77.324286       0.032030      0.168497                         59.207054              9.241427       0            0 32788.099641          False
+         40 dispatcher                52.239841              0.0              66.409858       0.060939      0.182223                         52.239841              7.128289       0            0 31992.649098          False
+         40   baseline                54.138677              0.0              66.689535       0.051638      0.147688                         54.138677              7.360878       0            0 31992.649098          False
+         50 dispatcher                48.617181              0.0              52.012716       0.078729      0.229622                         48.617181              6.066541       0            0 31947.688723          False
+         50   baseline                48.962980              0.0              52.026762       0.065043      0.187974                         48.962980              6.079007       0            0 31947.688723          False
+2026-12-21 20:35:02,326 INFO __main__: Experiment 1 diffs:
+ n_vehicles  diff_mean_time_in_system_min  comparable  diff_censored_mean_time_in_system_min  diff_mean_empty_drive_min  diff_unserved_orders
+         10                           NaN       False                             -26.214933                  -7.683779                 -25.0
+         15                           NaN       False                             -38.276457                  -7.223335                 -39.0
+         20                           NaN       False                             -38.334871                  -5.831424                 -24.0
+         25                           NaN       False                             -21.899565                  -4.908898                   4.0
+         30                           NaN       False                             -10.033431                  -2.385505                  -2.0
+         35                     -2.033540        True                              -2.033540                  -1.484598                   0.0
+         40                     -1.898836        True                              -1.898836                  -0.232588                   0.0
+         50                     -0.345799        True                              -0.345799                  -0.012466                   0.0
+2026-12-21 20:35:02,326 INFO __main__: Starting Experiment 2: scale test ([(50, 300), (100, 600), (250, 1500)])
+2026-12-21 20:35:19,543 INFO __main__: Scale test n_vehicles=50 n_orders=300 policy=dispatcher: max_cycle=0.24 ms, wall_time=17.22 s, drain_cap_hit=False
+2026-12-21 20:35:36,306 INFO __main__: Scale test n_vehicles=50 n_orders=300 policy=baseline: max_cycle=0.18 ms, wall_time=16.76 s, drain_cap_hit=False
+2026-12-21 20:35:52,717 INFO __main__: Scale test n_vehicles=100 n_orders=600 policy=dispatcher: max_cycle=0.81 ms, wall_time=16.41 s, drain_cap_hit=False
+2026-12-21 20:36:10,816 INFO __main__: Scale test n_vehicles=100 n_orders=600 policy=baseline: max_cycle=0.80 ms, wall_time=18.10 s, drain_cap_hit=False
+2026-12-21 20:36:28,542 INFO __main__: Scale test n_vehicles=250 n_orders=1500 policy=dispatcher: max_cycle=6.84 ms, wall_time=17.72 s, drain_cap_hit=False
+2026-12-21 20:36:45,846 INFO __main__: Scale test n_vehicles=250 n_orders=1500 policy=baseline: max_cycle=3.33 ms, wall_time=17.30 s, drain_cap_hit=False
+2026-12-21 20:36:45,849 INFO __main__: Experiment 2 results:
+ n_vehicles  n_orders     policy  mean_time_in_system_min  unserved_orders  fleet_utilization_pct  mean_cycle_ms  max_cycle_ms  drain_cap_hit  wall_time_s
+         50       300 dispatcher                48.617181              0.0              52.012716       0.079042      0.243639          False    17.215518
+         50       300   baseline                48.962980              0.0              52.026762       0.063131      0.181781          False    16.762744
+        100       600 dispatcher                47.627825              0.0              51.050252       0.273507      0.806056          False    16.409039
+        100       600   baseline                47.840482              0.0              51.087176       0.228164      0.804683          False    18.098811
+        250      1500 dispatcher                46.806537              0.0              49.880521       1.683847      6.843270          False    17.720096
+        250      1500   baseline                46.989710              0.0              49.971650       1.405021      3.328972          False    17.302688
+2026-12-21 20:36:45,849 INFO __main__: All experiment outputs written to /media/cristian/diskB/seagateB/transp_apps/agentic_dispatch/results

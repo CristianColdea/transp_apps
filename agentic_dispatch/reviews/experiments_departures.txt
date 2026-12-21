@@ -1,0 +1,11 @@
+Departures and Interpretations
+Break count ("break_started" vs "break_ended"): Counted "break_started" records in state.log rather than "break_ended", so breaks initiated before termination (normal stop or drain cap) that have not yet finished at end_time are still counted. Escalations count "escalation" records in state.log.
+CSV column names and flat index (index=False):
+results/scarcity.csv: n_vehicles, policy, the five compute_metrics keys, breaks, escalations, end_time, drain_cap_hit.
+results/scarcity_diff.csv: n_vehicles, diff_mean_time_in_system_min, comparable.
+results/scale.csv: n_vehicles, n_orders, policy, the five compute_metrics keys, drain_cap_hit, wall_time_s (seconds via time.perf_counter()).
+Written with index=False so composite keys remain explicit columns without an unnamed integer index.
+Empty difference value in scarcity_diff.csv: Set to None when comparable is False; pandas.DataFrame.to_csv(..., index=False) writes None/NaN as an empty CSV field.
+Scenario constants imported from dispatch.py: Base scenario constants (SEED, HORIZON, DRAIN_LIMIT, PLACE, GRAPHML_PATH, DEPOT, N_CANDIDATES, N_ORDERS, MIN_TONNAGE, N_JAMS, CAPACITIES) are imported from dispatch rather than duplicated, while experiment-specific parameters (SWEEP, SCALE, RESULTS_DIR, LOG_FILE, POLICIES) are defined at module level at the top of experiments.py.
+Re-running (50, 300) in Experiment 2: Kept (50, 300) inside run_scale_test (regenerating orders with SEED + 1 and timing run_simulation) rather than reusing Experiment 1's n_vehicles=50 run, so both experiments are self-contained and match the specification literally.
+Not executed yet: Stopped before running python experiments.py so you can review the diff first.

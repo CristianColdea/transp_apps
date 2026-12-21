@@ -1,0 +1,12 @@
+Censored Mean Time in System (censored_mean_time_in_system_min, in minutes)
+n_vehicles	Dispatcher	Baseline	Diff (dispatcher − baseline)	Unserved (disp / base)
+10	307.41	333.63	−26.21	147 / 172
+15	226.48	264.76	−38.28	73 / 112
+20	153.64	191.97	−38.33	22 / 46
+25	109.03	130.93	−21.90	11 / 7
+30	76.13	86.16	−10.03	1 / 3
+35	57.17	59.21	−2.03	0 / 0
+40	52.24	54.14	−1.90	0 / 0
+50	48.62	48.96	−0.35	0 / 0
+
+The dispatcher beats the baseline on censored mean time in system across every fleet size, peaking at −38.33 min at n = 20 (and −38.28 min at n = 15), and tapering smoothly to −0.35 min at n = 50.
