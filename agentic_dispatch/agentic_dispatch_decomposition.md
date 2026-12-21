@@ -8,7 +8,7 @@
 
 This document translates the nine roadmap milestones of the Constitution into concrete script components: their inputs, outputs, responsibilities, interface contracts, and task allocation between local and frontier models. Read alongside the Constitution and `design_notes_initial.md`.
 
-**Revision history.** *Revision 2 (9 November 2026)* incorporates the resolutions of an independent specification review by Gemini 4 Argon (seven ambiguities, four items of missing information, six internal contradictions). *Revision 3 (9 November 2026)* resolves three minor issues found in a second review: the stopping rule of the event loop, the functions that log arrivals and jams, and the depot coordinates. Both reviews are kept in the project repository. Every resolution was decided by the human author. *Revision 4 (17 December 2026)* updates the type annotations for mypy --strict (nx.MultiDiGraph[int], npt.NDArray[np.float64], a named Policy type) and corrects Component 4's dependencies after local generation showed that the model needs the Component 1 types as context.
+**Revision history.** *Revision 2 (9 November 2026)* incorporates the resolutions of an independent specification review by Gemini 4 Argon (seven ambiguities, four items of missing information, six internal contradictions). *Revision 3 (9 November 2026)* resolves three minor issues found in a second review: the stopping rule of the event loop, the functions that log arrivals and jams, and the depot coordinates. Both reviews are kept in the project repository. Every resolution was decided by the human author. *Revision 4 (17 December 2026)* updates the type annotations for mypy --strict (nx.MultiDiGraph[int], npt.NDArray[np.float64], a named Policy type) and corrects Component 4's dependencies after local generation showed that the model needs the Component 1 types as context. *Revision 5 (19 December 2026)* records behaviours that became visible during implementation of Components 2–8: the cache rule, three simplifications (jam geometry, jams and trips in progress, when breaks happen), the objective hierarchy created by BIG, the `drain-cap end time`, and the metric edge cases.
 
 ---
 
@@ -99,6 +99,8 @@ def build_network(place: str, graphml_path: str) -> nx.MultiDiGraph[int]:
 
 **Version note.** OSMnx function names differ between releases (for example `ox.truncate.largest_component` in 2.x versus `ox.utils_graph.get_largest_component` in 1.x). Check them against the installed version.
 
+**Cache rule.** The GraphML file is reused as it is; `build_network` does not check whether place or `MAX_SPEED_KPH` have changed. Delete data/`antwerp_drive.graphml` whenever a network parameter changes. 
+
 **Where the graph goes.** The graph is used by Component 3 (travel-time matrix and jam recomputation) and passed through Component 8 for jam events. It is never modified after creation; jams work on a copy. The base node is found in `main()` with `ox.distance.nearest_nodes`.
 
 **Task allocation:** frontier model (OSMnx API details and caching logic).
@@ -126,6 +128,7 @@ Returns a copy of `G` in which every edge affected by an active jam has its `tra
 
 - An edge is affected if **either endpoint** lies within `radius_m` of the jam centroid. Distances use `ox.distance.great_circle` on the node coordinates (`y` = latitude, `x` = longitude); check the function name against the installed OSMnx version.
 - If several active jams cover the same edge, the **strongest** applies (the smallest `speed_factor`).
+- **Simplification.** Only endpoints are tested, so a long edge that crosses a jam circle with both endpoints outside it is not slowed. On a city network, where edges are short, the effect is small.
 
 **Recomputation rule.** On every `JAM_START` or `JAM_END` event, the event loop rebuilds the matrix from the **original** graph and the **current set of active jams**: `build_travel_time_matrix(jammed_graph(G, state.active_jams), key_nodes)`. When no jam is active, it reuses the original matrix. Rebuilding from the active set, instead of undoing one jam, keeps overlapping jams correct.
 
@@ -215,6 +218,7 @@ In words: the vehicle goes on break when rest is the only thing preventing it fr
 
 - Only idle vehicles are candidates, so the cost of a pair in Component 6 is simply the travel time to the loading point. Including vehicles about to become free is a later extension.
 - Idle waiting time does not count as rest; only a `start_break` resets `drive_time`.
+- Because `is_feasible` never lets a trip end past `DRIVE_LIMIT`, `on_vehicle_free` starts a break only when a trip ends exactly at the limit. Almost every break therefore comes from the break rule: a vehicle close to the limit stays idle without resting until a waiting order needs it, and only then starts its break.
 
 **Task allocation:** frontier model (the rules must match the state update, the event loop and both policies exactly).
 
@@ -236,11 +240,13 @@ The regional coordinator's decision step. It builds a cost matrix over idle vehi
 
 **Tie-breaking.** At time 0 all vehicles stand at the base, so many pairs have the same travel time. The two small terms make the choice deterministic and sensible: `EPS_CAP = 1e-3` (seconds per tonne) prefers the smallest sufficient vehicle, keeping heavy trucks free for heavy orders; `EPS_ID = 1e-6` then prefers the lowest vehicle id. Both are far too small to override a real difference in travel time.
 
-**Why a finite BIG and not `np.inf`.** With `np.inf` entries, `linear_sum_assignment` raises an error when the smaller side cannot be fully assigned. A finite `BIG = 1e9` always yields a solution, and step 4 removes the false matches.
+**Why a finite BIG and not `np.inf`.** With `np.inf` entries, `linear_sum_assignment` raises an error when the smaller side cannot be fully assigned. A finite `BIG = 1e9` always yields a solution, and step 4 removes the false matches. 
+
+**Objective hierarchy.** Because an infeasible pair costs about a million times more than any real trip, the solver first maximises the number of feasible matches and only then minimises total travel time. The dispatcher may send a farther vehicle to one order so that a second order can also be served, which the greedy baseline cannot do.
 
 **Interface contract.** `dispatch_policy` and `baseline_policy` (Component 9) have identical signatures, so the event loop runs either one without change. Policies only decide; they never modify the state. The event loop applies the assignments and measures the computation time. The shared signature is named once, after the Component 1 classes:
-```
-python
+
+```python
 Policy = Callable[
     [FleetState, float, npt.NDArray[np.float64], dict[int, int]], list[Assignment]
 ]
@@ -263,6 +269,10 @@ Applies one assignment and returns the time at which the vehicle becomes free. T
 3. Order: move its id from `pending` to `in_progress`.
 
 `SERVICE_TIME = 1800` s covers loading and unloading together. It counts as busy time but not as driving time.
+
+**Simplification.** `apply_assignment` fixes the whole trip time when the assignment is issued. A jam that starts while a vehicle is on the road does not delay it, and a trip assigned during a jam keeps its slower time after the jam ends. Jams affect only assignments issued while they are active.
+
+**Log values.** Times and durations in the log are plain Python float values; values read from `tt` are converted with `float()`.
 
 **`on_vehicle_free(state: FleetState, vehicle_id: int, order_id: int, now: float) -> float | None`**
 
@@ -344,7 +354,9 @@ At the same timestamp, the priorities put state changes before the dispatch tick
 - **Drain cap:** if the clock passes `horizon + DRAIN_LIMIT`, stop and log a warning.
 - **Safety stop:** if more than `MAX_EVENTS` events have been processed, stop and log an error.
 
-At any stop, set `state.end_time` to the current clock. Orders not in `completed` at that moment are **unserved** (zero after a normal stop; non-zero only after the drain cap or the safety stop).
+At a normal stop, a safety stop, or when the queue empties, `set state.end_time` to the time of the last processed event. At the drain cap, the next event is not processed and `state.end_time = horizon + DRAIN_LIMIT`, so utilisation refers to the full observed window. Orders not in completed at that moment are unserved (zero after a normal stop; non-zero only after the drain cap or the safety stop).
+
+All event times are `floats`; the first tick is pushed at `0.0`. An unknown event kind raises `ValueError`. If a rebuilt matrix has a different index from `tt0`, the loop raises `RuntimeError`.
 
 **Fair comparison.** `main()` builds two fresh states with `make_fleet` and the same seed, one for each policy. The `orders` and `jams` lists are immutable and shared. Only `policy` differs. No `copy` module is needed.
 
@@ -363,6 +375,10 @@ At any stop, set `state.end_time` to the current clock. Orders not in `completed
 | `fleet_utilization_pct` | Sum of `busy_time` over all vehicles ÷ (number of vehicles × `end_time`) × 100 | % |
 | `mean_cycle_ms` | Mean of `state.cycle_times` | milliseconds |
 | `max_cycle_ms` | Maximum of `state.cycle_times` | milliseconds |
+
+If no order is completed, `mean_time_in_system_min` is `nan`; if `end_time is 0`, `fleet_utilization_pct` is `nan`. `compute_metrics` never raises.
+
+**Reading the cycle times.** A tick runs every `TICK` seconds during the shift even when nothing is pending; those policy calls take microseconds and lower `mean_cycle_ms`. `max_cycle_ms` is the better measure of scalability.
 
 Everything the metrics need is stored in `FleetState`, so `compute_metrics` takes no other argument.
 
@@ -393,7 +409,7 @@ Everything the metrics need is stored in `FleetState`, so `compute_metrics` take
 - `CAPACITIES = [1.2, 3.5, 7.0, 24.0]` tonnes of payload (approximate figures, to be checked against a reliable source).
 - Seeds: candidates `SEED`, orders `SEED + 1`, fleet `SEED + 2`, jams `SEED + 3`.
 
-**Entry point.** `main()` builds the network, finds the base node, samples the candidates, builds `tt0`, generates the orders, fleet and jams, and runs `run_simulation` once per policy, each on its own fresh state. It logs a comparison table and writes the outputs: `results/metrics.csv` (one row per policy, via `pandas`), `results/run.log`, and optionally `results/map.html` (Folium map of the base, loading points and delivery points). The script ends with the `if __name__ == "__main__":` guard.
+**Entry point.** `main()` builds the network, finds the base node, samples the candidates, builds `tt0`, generates the orders, fleet and jams, and runs `run_simulation` once per policy, each on its own fresh state. It logs a comparison table and writes the outputs: `results/metrics.csv` (one row per policy, via `pandas`), `results/run.log`, and optionally `results/map.html` (Folium map of the base, loading points and delivery points). The script ends with the `if __name__ == "__main__":` guard. Logging is configured only in `main()` (`console` and `results/run.log`); the other functions use a module-level logger. `main()` creates `data/` and `results/` if they are missing and converts the base node returned by `nearest_nodes to int`.
 
 **Task allocation:** frontier model (the baseline must share the dispatcher's interface and rules; `main` orchestrates the whole script).
 
@@ -404,7 +420,7 @@ The rule, as in the LSCM demonstrator: a component goes to the local model when 
 | Component | Model | Reason |
 | --- | --- | --- |
 | 1 — Data structures and shared state | Local (Gemma) | Pure boilerplate, every field specified |
-| 4 — Scenario generator | Local (Gemma) | Self-contained; Self-contained; depends on the tt/index interface and the Component 1 types, which must be given as context. |
+| 4 — Scenario generator | Local (Gemma) | Self-contained; depends on the tt/index interface and the Component 1 types, which must be given as context. |
 | 2 — Road network | Frontier | OSMnx API details, version differences, caching |
 | 3 — Travel-time matrix and jams | Frontier | Graph algorithms, jam geometry, index bookkeeping |
 | 5 — Feasibility filter and break rule | Frontier | Must match the state update, the event loop and both policies exactly |
