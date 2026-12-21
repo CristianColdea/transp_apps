@@ -1,0 +1,27 @@
+Departures and interpretations
+
+Empty cycle_times also gives nan. You named two nan cases, but max() of an empty list raises an error. Without this, your own empty test case would crash, and you said not to raise. It only happens on a state that never ran a tick.
+
+No constants for the seeds. The decomposition gives no names for them, so main passes SEED, SEED + 1, SEED + 2 and SEED + 3 directly, in the order the decomposition gives.
+
+main passes float(HORIZON) to the generators and the simulation. HORIZON is the integer 28800, and in a drain-cap stop end_time would otherwise become an integer.
+
+The map is centred on the base node, not on DEPOT. DEPOT is the unsnapped coordinate; the marker shows where vehicles actually start. Loading points are blue, delivery points green and the base red. A node that is both a loading and a delivery point gets both markers.
+
+run.log is overwritten on each run (mode="w"), so it always belongs to the current metrics.csv.
+
+Logging beyond the comparison table. main also logs:
+
+the network size, the base node and the matrix build time;
+how long each policy's simulation took.
+
+These are diagnostics only.
+
+The baseline compares (time, capacity, id) strictly in that order. The dispatcher instead adds small weighted terms for capacity and id. The two give the same choice unless travel times differ by less than about 0.001 s per tonne, which doesn't happen with real travel times.
+
+Imports added: math (for nan), folium and pandas, each in its group in alphabetical order.
+
+Things worth knowing (not changed)
+An empty fleet makes utilisation crash. With no vehicles and a non-zero end_time, the utilisation formula divides by zero. You didn't list that case and make_fleet always creates vehicles, so I added no check.
+Busy time can exceed the run. busy_time is added in full when a trip is assigned. After a drain-cap stop, trips still under way at the end count in full, so utilisation could slightly overstate. After a normal stop every trip has finished, so the figure is exact.
+The logger's name differs when run as a script. With python dispatch.py it is __main__ instead of dispatch. Both go to the console and run.log.

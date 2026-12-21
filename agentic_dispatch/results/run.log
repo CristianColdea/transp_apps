@@ -1,0 +1,10 @@
+2026-12-21 17:50:38,122 INFO __main__: Network: 8098 nodes, 18074 edges
+2026-12-21 17:50:41,927 INFO __main__: Base node 437320492; travel-time matrix (201, 201) built in 3.79 s
+2026-12-21 17:50:56,727 INFO __main__: Policy dispatcher: simulation took 14.80 s
+2026-12-21 17:51:11,953 INFO __main__: Policy baseline: simulation took 15.23 s
+2026-12-21 17:51:11,956 INFO __main__: Comparison:
+            mean_time_in_system_min  unserved_orders  fleet_utilization_pct  mean_cycle_ms  max_cycle_ms
+policy                                                                                                  
+dispatcher                    48.62             0.00                  52.01           0.08          0.28
+baseline                      48.96             0.00                  52.03           0.06          0.31
+2026-12-21 17:51:12,086 INFO __main__: Results written to /media/cristian/diskB/seagateB/transp_apps/agentic_dispatch/results

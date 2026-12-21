@@ -1,0 +1,37 @@
+The run
+
+The whole run took 36.3 s:
+
+Step	Time
+Load network (8098 nodes, 18074 edges)	about 2 s
+Build the 201 × 201 travel-time matrix	3.8 s
+Simulation, dispatcher	14.8 s
+Simulation, baseline	15.2 s
+
+metrics.csv:
+
+policy	mean time in system (min)	unserved	utilisation (%)	mean cycle (ms)	max cycle (ms)
+dispatcher	48.62	0	52.01	0.08	0.28
+baseline	48.96	0	52.03	0.06	0.31
+
+run.log and map.html were written as well.
+
+Counts from the event log
+
+These come from the second run in a scratch folder (results/ was not touched):
+
+policy	breaks	escalations	jam rebuilds	assignments	ticks	end_time (s)
+dispatcher	0	0	4	300	107	31947.7
+baseline	0	0	4	300	107	31947.7
+The two runs agree. All metrics in the second run are identical to the first, except the computation times, which are wall-clock measurements.
+Jam rebuilds: there were 4, made of 3 jam starts plus 1 jam end. At that end another jam was still active; at the other two ends no jam remained, so the loop reused tt0 instead of rebuilding.
+What the numbers say
+
+The dispatcher wins, but only by 0.35 minutes per order (0.7%). The reason is that this scenario has almost no competition for vehicles:
+
+The fleet is half idle. Utilisation is 52%, there were no breaks and no escalations.
+There are few orders per tick. 300 orders over 8 hours is about 3 arriving per 5-minute tick, while dozens of vehicles are idle. When every order can have a nearby free vehicle, taking orders one by one in arrival order already gives nearly the best assignment.
+Waiting and driving are only a small part. Of the 48.6 minutes, 30 are the fixed loading and unloading time (SERVICE_TIME), so the policy can only influence about 18.6 minutes.
+The cycle times are so small (under 0.3 ms) because each assignment problem is tiny.
+
+One consequence for the next step. The decomposition plans to scale the fleet up to 200–300 vehicles. With the same 300 orders, that would make vehicles even less scarce and the two policies even more alike. To show the batch assignment's advantage in the chapter, the scenario needs vehicles to be scarce: for example, N_VEHICLES around 15–25, or many more orders. Then the tie-breaking, the breaks and the escalations actually come into play. That's a modelling decision for you, so I haven't changed anything.
