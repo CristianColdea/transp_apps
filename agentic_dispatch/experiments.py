@@ -341,6 +341,7 @@ def main() -> None:
                 RESULTS_DIR / LOG_FILE, mode="w", encoding="utf-8"
             ),
         ],
+        force=True
     )
 
     G = build_network(PLACE, GRAPHML_PATH)
