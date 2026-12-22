@@ -491,9 +491,9 @@ def fails_only_on_drive_time(
         index: Mapping from OSM node id to position in tt.
 
     Returns:
-        True if conditions 1 and 2 hold and condition 3 fails, False
-        otherwise and the trip alone fits within DRIVE_LIMIT, so a 
-        full rest would make it feasible..
+        True if conditions 1 and 2 hold, condition 3 fails, and the trip
+        alone fits within DRIVE_LIMIT, so a full rest would make it
+        feasible; False otherwise.
     """
     idle, fits, in_time = _feasibility_conditions(vehicle, order, tt, index)
     trip = tt[index[vehicle.node], index[order.load_node]] + tt[

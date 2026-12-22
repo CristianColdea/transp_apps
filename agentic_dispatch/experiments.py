@@ -8,7 +8,9 @@ against ``baseline_policy`` and writes all results as CSV files under
 1. Scarcity sweep (``results/scarcity.csv``, ``results/scarcity_diff.csv``):
    sweeps fleet size across ``SWEEP`` on a shared set of orders and jams,
    recording performance metrics, break and escalation counts, end time,
-   drain-cap status, and the mean time-in-system difference for comparable
+   drain-cap status, the censored mean time in system and mean empty
+   driving, the dispatcher-minus-baseline differences for every fleet size,
+   and the plain mean time-in-system difference for comparable
    (zero-unserved) runs.
 2. Scale test (``results/scale.csv``):
    scales fleet size and order count together across ``SCALE`` on the same

@@ -8,7 +8,7 @@
 
 This document translates the nine roadmap milestones of the Constitution into concrete script components: their inputs, outputs, responsibilities, interface contracts, and task allocation between local and frontier models. Read alongside the Constitution and `design_notes_initial.md`.
 
-**Revision history.** *Revision 2 (9 November 2026)* incorporates the resolutions of an independent specification review by Gemini 4 Argon (seven ambiguities, four items of missing information, six internal contradictions). *Revision 3 (9 November 2026)* resolves three minor issues found in a second review: the stopping rule of the event loop, the functions that log arrivals and jams, and the depot coordinates. Both reviews are kept in the project repository. Every resolution was decided by the human author. *Revision 4 (17 December 2026)* updates the type annotations for mypy --strict (nx.MultiDiGraph[int], npt.NDArray[np.float64], a named Policy type) and corrects Component 4's dependencies after local generation showed that the model needs the Component 1 types as context. *Revision 5 (19 December 2026)* records behaviours that became visible during implementation of Components 2–8: the cache rule, three simplifications (jam geometry, jams and trips in progress, when breaks happen), the objective hierarchy created by BIG, the `drain-cap end time`, and the metric edge cases.
+**Revision history.** *Revision 2 (9 November 2026)* incorporates the resolutions of an independent specification review by Gemini 4 Argon (seven ambiguities, four items of missing information, six internal contradictions). *Revision 3 (9 November 2026)* resolves three minor issues found in a second review: the stopping rule of the event loop, the functions that log arrivals and jams, and the depot coordinates. Both reviews are kept in the project repository. Every resolution was decided by the human author. *Revision 4 (17 December 2026)* updates the type annotations for mypy --strict (nx.MultiDiGraph[int], npt.NDArray[np.float64], a named Policy type) and corrects Component 4's dependencies after local generation showed that the model needs the Component 1 types as context. *Revision 5 (19 December 2026)* records behaviours that became visible during implementation of Components 2–8: the cache rule, three simplifications (jam geometry, jams and trips in progress, when breaks happen), the objective hierarchy created by BIG, the drain-cap end time, and the metric edge cases. *Revision 6 (22 December 2026)* incorporates the resolutions of an independent audit of the complete script by Gemini 4 Carbon (fifteen findings: four errors, seven risks, four style issues, nine of them traced to the specification), and replaces the plan to scale the fleet to 200–300 vehicles with two experiments, after the first run showed that a large fleet hides the difference between the policies. The changes: a rested vehicle no longer takes breaks for trips that cannot fit even after rest; the baseline breaks ties with the dispatcher's own cost; utilisation counts only busy time before the end of the run; compute_metrics returns nan for an empty fleet or an empty list of cycle times; the reference road network is archived; and the scope of reproducibility is stated.
 
 ---
 
@@ -99,7 +99,7 @@ def build_network(place: str, graphml_path: str) -> nx.MultiDiGraph[int]:
 
 **Version note.** OSMnx function names differ between releases (for example `ox.truncate.largest_component` in 2.x versus `ox.utils_graph.get_largest_component` in 1.x). Check them against the installed version.
 
-**Cache rule.** The GraphML file is reused as it is; `build_network` does not check whether place or `MAX_SPEED_KPH` have changed. Delete data/`antwerp_drive.graphml` whenever a network parameter changes. 
+**Cache rule.** The GraphML file is reused as it is; `build_network` does not check whether place or `MAX_SPEED_KPH` have changed. Delete data/antwerp_drive.graphml whenever a network parameter changes. The GraphML file used for the results in the book is the reference dataset; it is archived with the book's materials together with its download date. A fresh download fetches the current OpenStreetMap data and may give different results despite the same SEED.
 
 **Where the graph goes.** The graph is used by Component 3 (travel-time matrix and jam recomputation) and passed through Component 8 for jam events. It is never modified after creation; jams work on a copy. The base node is found in `main()` with `ox.distance.nearest_nodes`.
 
@@ -205,7 +205,7 @@ All travel times are finite by construction (Component 2), so no finiteness chec
 
 **Function:** `fails_only_on_drive_time(vehicle: Vehicle, order: Order, tt: npt.NDArray[np.float64], index: dict[int, int]) -> bool`
 
-Returns `True` if conditions 1 and 2 hold and condition 3 fails. It is used only by the break rule.
+Returns True if conditions 1 and 2 hold, condition 3 fails, and the trip alone (t_to_load + t_load_to_dest) fits within DRIVE_LIMIT, so that a full rest would make the pair feasible. It is used only by the break rule. Without the last condition, a rested vehicle facing a trip longer than DRIVE_LIMIT would take break after break to no effect.
 
 **Break rule.** At each `DISPATCH_TICK`, after the policy's assignments have been applied, the event loop checks every vehicle that is still idle. The vehicle starts its break (`start_break`, Component 7) if both hold:
 
@@ -238,7 +238,7 @@ The regional coordinator's decision step. It builds a cost matrix over idle vehi
 4. Discard every matched pair whose cost is `>= BIG`; those pairs are infeasible and only fill the matrix.
 5. Return one `Assignment(vehicle_id, order_id, issued_at=now)` per remaining pair, sorted by `order_id`.
 
-**Tie-breaking.** At time 0 all vehicles stand at the base, so many pairs have the same travel time. The two small terms make the choice deterministic and sensible: `EPS_CAP = 1e-3` (seconds per tonne) prefers the smallest sufficient vehicle, keeping heavy trucks free for heavy orders; `EPS_ID = 1e-6` then prefers the lowest vehicle id. Both are far too small to override a real difference in travel time.
+**Tie-breaking.** At time 0 all vehicles stand at the base, so many pairs have the same travel time. The two small terms make the choice deterministic and sensible: `EPS_CAP = 1e-3` (seconds per tonne) prefers the smallest sufficient vehicle, keeping heavy trucks free for heavy orders; `EPS_ID = 1e-6` then prefers the lowest vehicle id. They matter only when two travel times differ by less than about 0.02 s, which is rare but possible with continuous travel times. baseline_policy uses the same terms, so the two policies always agree when only one choice is involved.
 
 **Why a finite BIG and not `np.inf`.** With `np.inf` entries, `linear_sum_assignment` raises an error when the smaller side cannot be fully assigned. A finite `BIG = 1e9` always yields a solution, and step 4 removes the false matches. 
 
@@ -354,9 +354,9 @@ At the same timestamp, the priorities put state changes before the dispatch tick
 - **Drain cap:** if the clock passes `horizon + DRAIN_LIMIT`, stop and log a warning.
 - **Safety stop:** if more than `MAX_EVENTS` events have been processed, stop and log an error.
 
-At a normal stop, a safety stop, or when the queue empties, `set state.end_time` to the time of the last processed event. At the drain cap, the next event is not processed and `state.end_time = horizon + DRAIN_LIMIT`, so utilisation refers to the full observed window. Orders not in completed at that moment are unserved (zero after a normal stop; non-zero only after the drain cap or the safety stop).
+At a normal stop, a safety stop, or when the queue empties, set state.end_time to the time of the last processed event. At the drain cap, the next event is not processed and `state.end_time = horizon + DRAIN_LIMIT`, so utilisation refers to the full observed window. Orders not in completed at that moment are unserved (zero after a normal stop; non-zero only after the drain cap or the safety stop).
 
-All event times are `floats`; the first tick is pushed at `0.0`. An unknown event kind raises `ValueError`. If a rebuilt matrix has a different index from `tt0`, the loop raises `RuntimeError`.
+All event times are floats; the first tick is pushed at `0.0`. An unknown event kind raises `ValueError`. If a rebuilt matrix has a different index from `tt0`, the loop raises `RuntimeError`.
 
 **Fair comparison.** `main()` builds two fresh states with `make_fleet` and the same seed, one for each policy. The `orders` and `jams` lists are immutable and shared. Only `policy` differs. No `copy` module is needed.
 
@@ -364,7 +364,7 @@ All event times are `floats`; the first tick is pushed at `0.0`. An unknown even
 
 ## Component 9 — Baseline, Metrics and Entry Point
 
-**Baseline policy.** `baseline_policy(state, now, tt, index) -> list[Assignment]`, with the same signature as `dispatch_policy`. Pending orders are taken in id order (which is arrival order). For each order, among the idle vehicles not yet used in this tick that pass `is_feasible`, choose the one with the shortest travel time to the loading point; ties go to the smallest capacity, then the lowest id, as in the dispatcher. This is the greedy rule a human dispatcher would apply.
+**Baseline policy.** `baseline_policy(state, now, tt, index) -> list[Assignment]`, with the same signature as `dispatch_policy`. Pending orders are taken in id order (which is arrival order). For each order, among the idle vehicles not yet used in this tick that pass is_feasible, choose the vehicle with the smallest dispatcher cost (travel time to the loading point plus EPS_CAP * capacity + EPS_ID * id), so that the two policies differ only in assigning orders one at a time instead of all at once. This is the greedy rule a human dispatcher would apply.
 
 **Metrics.** `compute_metrics(state: FleetState) -> dict[str, float]` returns five keys:
 
@@ -376,7 +376,7 @@ All event times are `floats`; the first tick is pushed at `0.0`. An unknown even
 | `mean_cycle_ms` | Mean of `state.cycle_times` | milliseconds |
 | `max_cycle_ms` | Maximum of `state.cycle_times` | milliseconds |
 
-If no order is completed, `mean_time_in_system_min` is `nan`; if `end_time is 0`, `fleet_utilization_pct` is `nan`. `compute_metrics` never raises.
+Busy time that falls after end_time (the unfinished part of trips still under way at a drain-cap or safety stop) is excluded from fleet_utilization_pct. If no order is completed, mean_time_in_system_min is nan; if end_time is 0 or the fleet is empty, fleet_utilization_pct is nan; if no tick ran, both cycle metrics are nan. compute_metrics never raises. At a safety stop before the horizon, unserved_orders counts only the orders that had arrived.
 
 **Reading the cycle times.** A tick runs every `TICK` seconds during the shift even when nothing is pending; those policy calls take microseconds and lower `mean_cycle_ms`. `max_cycle_ms` is the better measure of scalability.
 
@@ -405,13 +405,17 @@ Everything the metrics need is stored in `FleetState`, so `compute_metrics` take
 - `PLACE = 'Antwerp, Belgium'`; `GRAPHML_PATH = 'data/antwerp_drive.graphml'`.
 - `DEPOT = (51.2600, 4.3580)` as `(lat, lon)`, a starting value in the Antwerp port area proposed by the reviewer; confirm it on a map before the first run. `ox.distance.nearest_nodes(G, X=DEPOT[1], Y=DEPOT[0])` snaps it to the network. Note the argument order: `X` is longitude, `Y` is latitude, the reverse of the `(lat, lon)` convention used for `DEPOT` and `Jam.centroid`.
 - `N_CANDIDATES = 200`, `N_ORDERS = 300`, `MIN_TONNAGE = 0.2`, `N_JAMS = 3`.
-- `N_VEHICLES = 50` for the first test, scaled to 200–300 once the script runs.
+- N_VEHICLES = 50 for the main run. The first run showed that with 50 vehicles and 300 orders the policies barely differ (0.35 min per order), because vehicles are rarely scarce. The plan to scale the fleet to 200–300 vehicles is therefore replaced by two experiments in experiments.py: a scarcity sweep (10 to 50 vehicles, same orders and jams) for the quality of the policies, and a scale test (up to 250 vehicles and 1,500 orders) for the computation time.
 - `CAPACITIES = [1.2, 3.5, 7.0, 24.0]` tonnes of payload (approximate figures, to be checked against a reliable source).
 - Seeds: candidates `SEED`, orders `SEED + 1`, fleet `SEED + 2`, jams `SEED + 3`.
 
-**Entry point.** `main()` builds the network, finds the base node, samples the candidates, builds `tt0`, generates the orders, fleet and jams, and runs `run_simulation` once per policy, each on its own fresh state. It logs a comparison table and writes the outputs: `results/metrics.csv` (one row per policy, via `pandas`), `results/run.log`, and optionally `results/map.html` (Folium map of the base, loading points and delivery points). The script ends with the `if __name__ == "__main__":` guard. Logging is configured only in `main()` (`console` and `results/run.log`); the other functions use a module-level logger. `main()` creates `data/` and `results/` if they are missing and converts the base node returned by `nearest_nodes to int`.
+**Entry point.** `main()` builds the network, finds the base node, samples the candidates, builds `tt0`, generates the orders, fleet and jams, and runs `run_simulation` once per policy, each on its own fresh state. It logs a comparison table and writes the outputs: `results/metrics.csv` (one row per policy, via `pandas`), `results/run.log`, and optionally `results/map.html` (Folium map of the base, loading points and delivery points). The script ends with the `if __name__ == "__main__":` guard. Logging is configured only in `main()` (console and `results/run.log`); the other functions use a module-level logger. `main()` creates `data/` and `results/` if they are missing and converts the base node returned by nearest_nodes to int.
 
 **Task allocation:** frontier model (the baseline must share the dispatcher's interface and rules; `main` orchestrates the whole script).
+
+## Experiments (outside the nine components)
+
+experiments.py imports the finished functions from dispatch.py without changing them and writes results/scarcity.csv, results/scarcity_diff.csv and results/scale.csv. Besides the five metrics, the scarcity sweep records breaks, escalations, the mean driving time to the loading point, and a censored mean time in system in which unserved orders count until end_time. The censored mean is a lower bound, so it favours the policy with more unserved orders. The script was generated by Gemini 4 Neon after the frontier model's quota was used up.
 
 ## Task Allocation List
 

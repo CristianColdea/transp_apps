@@ -16,10 +16,10 @@ To implement a simplified but structurally honest fleet dispatch demonstrator fo
 
 ## Tech Stack and Constraints
 
-- **Libraries:** `osmnx`, `networkx`, `scipy`, `numpy`, `pandas`, `folium`, `logging`, `dataclasses`, `heapq`, `random`, `typing`, `pathlib`, `time`.
+- **Libraries:** `osmnx`, `networkx`, `scipy`, `numpy`, `pandas`, `folium`, `logging`, `dataclasses`, `heapq`, `random`, `typing`, `pathlib`, `time`, `math`.
 - **Imports:** `from __future__ import annotations`.
 - All interaction is programmatic (no terminal input); outputs are logged and written to file or rendered as a Folium map.
-- Output must be reproducible: a fixed random seed governs all stochastic elements.
+- Output must be reproducible: a fixed random seed governs all stochastic elements. Reproducibility covers the simulation results (orders, assignments, metrics other than computation time). Computation times, log timestamps and the HTML of the Folium map vary from run to run.
 - The listed libraries are the only ones to be used. No machine learning frameworks in this version.
 - Type checking: mypy --strict, with types-networkx and scipy-stubs installed.
 
