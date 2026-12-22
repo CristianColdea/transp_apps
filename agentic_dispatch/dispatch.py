@@ -492,10 +492,15 @@ def fails_only_on_drive_time(
 
     Returns:
         True if conditions 1 and 2 hold and condition 3 fails, False
-        otherwise.
+        otherwise and the trip alone fits within DRIVE_LIMIT, so a 
+        full rest would make it feasible..
     """
     idle, fits, in_time = _feasibility_conditions(vehicle, order, tt, index)
-    return idle and fits and not in_time
+    trip = tt[index[vehicle.node], index[order.load_node]] + tt[
+        index[order.load_node], index[order.dest_node]
+    ]
+    fits_after_rest = bool(trip <= DRIVE_LIMIT)
+    return idle and fits and not in_time and fits_after_rest
 
 
 def dispatch_policy(
@@ -793,7 +798,8 @@ def run_simulation(
     processed event.
 
     Args:
-        state: A fresh fleet state from make_fleet; modified in place.
+        state: A fresh FleetState built from make_fleet's vehicles;
+            modified in place.
         orders: All orders of the scenario, sorted by arrival time.
         jams: All jams of the scenario.
         policy: The decision rule, dispatch_policy or baseline_policy.
@@ -808,6 +814,7 @@ def run_simulation(
 
     Raises:
         RuntimeError: If a rebuilt matrix has a different index from tt0.
+        ValueError: If an event of unknown kind is found in the queue.
     """
     priority = {
         "JAM_START": 0,
@@ -909,6 +916,8 @@ def run_simulation(
             # Step 5: next tick only while there is or will be work.
             if now < horizon or state.pending or state.in_progress:
                 push(now + TICK, "DISPATCH_TICK", None)
+        else:
+            raise ValueError(f"unknown event kind: {kind}")
 
         if processed > MAX_EVENTS:
             logger.error("Safety stop after %d events at %.1f s", processed, now)
@@ -928,8 +937,9 @@ def baseline_policy(
 
     The rule a human dispatcher would apply. Pending orders are taken in id
     (= arrival) order; each takes, among the idle vehicles not yet used in
-    this tick that pass is_feasible, the one with the smallest (travel time
-    to the loading node, capacity, id). Same signature as dispatch_policy, so
+    this tick that pass is_feasible, the one with the smallest dispatcher 
+    cost: travel time to the loading node plus the same EPS_CAP and EPS_ID
+    terms as dispatch_policy. Same signature as dispatch_policy, so
     it fits Policy. The state is only read, never modified.
 
     Args:
@@ -957,12 +967,10 @@ def baseline_policy(
             continue
         best = min(
             options,
-            key=lambda v: (
-                float(tt[index[v.node], index[order.load_node]]),
-                v.capacity,
-                v.id,
-            ),
-        )
+            key=lambda v: float(tt[index[v.node], index[order.load_node]])
+            + EPS_CAP * v.capacity
+            + EPS_ID * v.id,
+        )   
         used.add(best.id)
         assignments.append(
             Assignment(vehicle_id=best.id, order_id=order.id, issued_at=now)
@@ -981,16 +989,22 @@ def compute_metrics(state: FleetState) -> dict[str, float]:
         mean_time_in_system_min (mean of delivery minus arrival time over
         completed orders, minutes; nan if none completed), unserved_orders
         (orders not completed), fleet_utilization_pct (total busy time over
-        number of vehicles times end_time, percent; nan if end_time is 0),
-        mean_cycle_ms and max_cycle_ms (policy computation time per tick,
-        milliseconds; nan if no tick was run).
+        number of vehicles times end_time, percent; nan if end_time is 0 or
+        the fleet is empty), mean_cycle_ms and max_cycle_ms (policy 
+        computation time per tick, milliseconds; nan if no tick was run).
     """
     times = [state.completed[i] - state.orders[i].arrival for i in state.completed]
     mean_tis = sum(times) / len(times) / 60.0 if times else math.nan
     unserved = sum(1 for i in state.orders if i not in state.completed)
-    busy = sum(v.busy_time for v in state.vehicles.values())
-    if state.end_time == 0.0:
+    busy = sum(
+        v.busy_time - max(0.0, v.free_at - state.end_time)
+        if v.status == "en_route"
+        else v.busy_time
+        for v in state.vehicles.values()
+    )
+    if state.end_time == 0.0 or not state.vehicles:
         utilization = math.nan
+
     else:
         utilization = busy / (len(state.vehicles) * state.end_time) * 100.0
     cycles = state.cycle_times
@@ -1023,6 +1037,7 @@ def main() -> None:
             logging.StreamHandler(),
             logging.FileHandler(results / "run.log", mode="w", encoding="utf-8"),
         ],
+        force=True
     )
 
     G = build_network(PLACE, GRAPHML_PATH)
