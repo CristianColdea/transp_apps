@@ -1,0 +1,7 @@
+n_vehicles,policy,largest_vehicles,unserved_1.2t,unserved_3.5t,unserved_7.0t,unserved_24.0t,largest_trips_needed,largest_trips_not_needed
+20,dispatcher,4,0,0,0,22,34,31
+20,baseline,4,16,13,6,11,45,10
+25,dispatcher,4,0,0,0,11,45,20
+25,baseline,4,0,0,0,7,47,5
+30,dispatcher,4,0,0,0,1,52,7
+30,baseline,4,0,0,0,3,52,3
